@@ -17,7 +17,7 @@ export function groupByVendor<T extends { id: string; vendor_name: string | null
   for (const it of items) {
     const key = vendorKey(it.vendor_name);
     if (!key) continue;
-    const g = m.get(key) ?? { names: new Map(), ids: [] };
+    const g = m.get(key) ?? { names: new Map<string, number>(), ids: [] as string[] };
     g.names.set(it.vendor_name!.trim(), (g.names.get(it.vendor_name!.trim()) ?? 0) + 1);
     g.ids.push(it.id);
     m.set(key, g);
