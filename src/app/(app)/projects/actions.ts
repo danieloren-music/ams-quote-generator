@@ -7,6 +7,20 @@ import { action, must, UserError, type Ctx } from '@/lib/action';
 
 const id = z.string().uuid();
 const tiers = z.array(z.number().int().min(1).max(100000)).min(1).max(8);
+const cleanTiers = (t: number[]) => [...new Set(t)].sort((a, b) => a - b);
+/** מדרגה חדשה יורשת את הערך של המדרגה הקרובה אליה, כדי שלא יישאר אפס שקט בחישוב */
+function inheritTiers(rec: Record<string, number> | null, ts: number[]): Record<string, number> {
+  const base = rec ?? {};
+  const keys = Object.keys(base).map(Number).filter((k) => Number.isFinite(k) && base[String(k)] != null);
+  if (!keys.length) return base;
+  const out = { ...base };
+  for (const t of ts) {
+    if (out[String(t)] != null) continue;
+    const near = keys.reduce((a, b) => (Math.abs(b - t) < Math.abs(a - t) ? b : a));
+    out[String(t)] = base[String(near)];
+  }
+  return out;
+}
 
 const info = z.object({
   name: z.string().trim().min(1, 'חסר שם פרויקט').max(160),
@@ -31,10 +45,11 @@ export async function createProject(input: z.infer<typeof info>) {
     let createdCustomerId: string | null = null;
     if (v.customer_name?.trim()) {
       // Reuse an existing customer with the same name (case-insensitive); otherwise create one.
-      const { data: existing, error: lookupError } = await supabase.from('customers')
-        .select('id,name').ilike('name', v.customer_name.trim()).limit(1).maybeSingle();
-      if (lookupError) throw lookupError;
-      if (existing) customerId = existing.id as string;
+      // השוואה בצד שרת (ולא ב-ilike): תווים כמו % * _ בשם לא יתפרשו כתבנית חיפוש
+      const wanted = v.customer_name.trim().toLowerCase();
+      const all = (must(await supabase.from('customers').select('id,name')) ?? []) as { id: string; name: string }[];
+      const existing = all.find((c) => c.name.trim().toLowerCase() === wanted);
+      if (existing) customerId = existing.id;
       else {
         const created = must(await supabase.from('customers').insert({ name: v.customer_name.trim() }).select('id').single());
         customerId = created.id as string;
@@ -42,8 +57,14 @@ export async function createProject(input: z.infer<typeof info>) {
       }
     }
     const customer = await customerName(supabase, customerId);
+    // מדרגות: מה שנבחר, אחרת ברירת המחדל מההגדרות, אחרת ברירת המחדל של המסד
+    let tiersToUse = v.tiers ? cleanTiers(v.tiers) : null;
+    if (!tiersToUse) {
+      const st = (await supabase.from('user_settings').select('default_tiers').maybeSingle()).data as { default_tiers: number[] | null } | null;
+      if (st?.default_tiers?.length) tiersToUse = cleanTiers(st.default_tiers);
+    }
     const inserted = await supabase.from('projects').insert({
-      name: v.name, customer_id: customerId, customer, description: v.description || null, ...(v.tiers ? { tiers: v.tiers } : {}),
+      name: v.name, customer_id: customerId, customer, description: v.description || null, ...(tiersToUse ? { tiers: tiersToUse } : {}),
     }).select('id').single();
     if (inserted.error || !inserted.data) {
       // If project creation failed, do not leave behind an orphan customer
@@ -51,7 +72,7 @@ export async function createProject(input: z.infer<typeof info>) {
       if (createdCustomerId) {
         await supabase.from('customers').delete().eq('id', createdCustomerId);
       }
-      if (inserted.error) throw inserted.error;
+      if (inserted.error) must(inserted);
       throw new UserError('יצירת הפרויקט נכשלה: לא התקבל מזהה פרויקט ממסד הנתונים.');
     }
     revalidatePath('/projects');
@@ -66,12 +87,21 @@ export async function updateProject(projectId: string, input: z.infer<typeof inf
   return action(async ({ supabase }) => {
     id.parse(projectId);
     const v = info.parse(input);
-    const sorted = v.tiers ? [...new Set(v.tiers)].sort((a, b) => a - b) : undefined;
+    const sorted = v.tiers ? cleanTiers(v.tiers) : undefined;
     const customer = await customerName(supabase, v.customer_id);
-    must(await supabase.from('projects').update({
+    const patch: Record<string, unknown> = {
       name: v.name, customer_id: v.customer_id || null, customer, description: v.description || null,
       ...(v.status ? { status: v.status } : {}), ...(sorted ? { tiers: sorted } : {}),
-    }).eq('id', projectId));
+    };
+    if (sorted) {
+      const cur = must(await supabase.from('projects').select('tiers,labor_hours').eq('id', projectId).single());
+      if (cur.tiers.join() !== sorted.join()) {
+        patch.labor_hours = inheritTiers(cur.labor_hours as Record<string, number>, sorted);
+        const extras = (must(await supabase.from('extra_costs').select('id,amounts').eq('project_id', projectId)) ?? []) as { id: string; amounts: Record<string, number> }[];
+        for (const e of extras) must(await supabase.from('extra_costs').update({ amounts: inheritTiers(e.amounts, sorted) }).eq('id', e.id).eq('project_id', projectId));
+      }
+    }
+    must(await supabase.from('projects').update(patch).eq('id', projectId));
     revalidatePath('/projects');
   });
 }

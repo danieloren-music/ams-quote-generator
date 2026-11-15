@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Download, FileSpreadsheet, Pencil, Plus, Search, Trash2, UploadCloud, X } from 'lucide-react';
 import ConfirmDelete from '@/components/ConfirmDelete';
 import Modal from '@/components/Modal';
@@ -25,6 +25,9 @@ export default function SpecClient({ projectId, items, files, categories }: { pr
   const [del, setDel] = useState<BomItem | null>(null);
   const [delFile, setDelFile] = useState<F | null>(null);
   const [confirmReplace, setConfirmReplace] = useState<File | null>(null);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [delSel, setDelSel] = useState(false);
+  const [limit, setLimit] = useState(150);
   const [sheetMode, setSheetMode] = useState<'auto' | 'all'>('auto');
   const [summary, setSummary] = useState<ImportSummary | null>(null);
   const [mapReq, setMapReq] = useState<{ req: MappingRequest; file: File; repl: boolean } | null>(null);
@@ -47,6 +50,7 @@ export default function SpecClient({ projectId, items, files, categories }: { pr
       }
       if (!res.ok) throw new Error(j.error || 'ההעלאה נכשלה');
       setMapReq(null);
+      setSel(new Set());
       setSummary(j as ImportSummary);
       toast(`נקלטו ${j.added} פריטים חדשים${j.updated ? `, עודכנו ${j.updated}` : ''}`);
       router.refresh();
@@ -63,7 +67,15 @@ export default function SpecClient({ projectId, items, files, categories }: { pr
     else upload(f, replace);
   };
 
-  const list = items.filter((i) => !q || `${i.item} ${i.description ?? ''} ${i.mpn ?? ''} ${i.manufacturer ?? ''}`.toLowerCase().includes(q.toLowerCase()));
+  const list = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return t ? items.filter((i) => `${i.item} ${i.description ?? ''} ${i.mpn ?? ''} ${i.manufacturer ?? ''} ${i.vendor_name ?? ''}`.toLowerCase().includes(t)) : items;
+  }, [items, q]);
+  const shown = list.slice(0, limit); // רינדור חלקי: BOM של אלפי שורות נשאר מהיר
+  const allFilteredSelected = list.length > 0 && list.every((i) => sel.has(i.id));
+  const toggleAll = () => setSel(allFilteredSelected ? new Set() : new Set(list.map((i) => i.id)));
+  const toggleOne = (id: string) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const hasVendors = useMemo(() => items.some((i) => i.vendor_name), [items]);
 
   return (
     <div className="space-y-6">
@@ -119,19 +131,32 @@ export default function SpecClient({ projectId, items, files, categories }: { pr
           </div>
           <button className="btn" onClick={() => setEdit({ total_qty: 1, sourcing: 'rfq' })}><Plus size={16} /> פריט חדש</button>
         </div>
+        {sel.size > 0 && (
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-brand/30 bg-brand-soft px-3 py-2 text-sm">
+            <b>{sel.size} פריטים נבחרו</b>
+            {sel.size < items.length && <button className="text-brand underline" onClick={() => setSel(new Set(items.map((i) => i.id)))}>בחירת כל {items.length} הפריטים</button>}
+            <span className="ms-auto flex gap-2">
+              <button className="btn-ghost btn-sm" onClick={() => setSel(new Set())}>ניקוי בחירה</button>
+              <button className="btn-danger btn-sm" onClick={() => setDelSel(true)}><Trash2 size={14} /> מחיקת הנבחרים</button>
+            </span>
+          </div>
+        )}
         {!items.length ? <Empty title="עדיין לא הועלה BOM" hint="גררו קובץ Excel למעלה, או הוסיפו פריטים ידנית" /> : (
           <div className="card overflow-x-auto">
             <table className="w-full min-w-[860px]">
               <thead className="border-b border-line bg-paper/60"><tr>
-                {['מק"ט', 'Rev', 'תיאור', 'MPN / יצרן', 'כמות', 'רמה', 'קטגוריה', 'מקור', ''].map((h) => <th key={h} className="th">{h}</th>)}
+                <th className="th w-8"><input type="checkbox" aria-label="בחירת כל הפריטים המוצגים" checked={allFilteredSelected} onChange={toggleAll} /></th>
+                {['מק"ט', 'Rev', 'תיאור', 'MPN / יצרן', ...(hasVendors ? ['ספק בקובץ'] : []), 'כמות', 'רמה', 'קטגוריה', 'מקור', ''].map((h) => <th key={h} className="th">{h}</th>)}
               </tr></thead>
               <tbody className="divide-y divide-line">
-                {list.map((i) => (
-                  <tr key={i.id} className="hover:bg-paper/40">
+                {shown.map((i) => (
+                  <tr key={i.id} className={cn('hover:bg-paper/40', sel.has(i.id) && 'bg-brand-soft/40')}>
+                    <td className="td"><input type="checkbox" aria-label={`בחירת ${i.item}`} checked={sel.has(i.id)} onChange={() => toggleOne(i.id)} /></td>
                     <td className="td font-medium" dir="ltr">{i.item}{i.is_assembly && <Badge tone="blue"> הרכבה</Badge>}</td>
                     <td className="td text-ink/60" dir="ltr">{i.revision}</td>
                     <td className="td max-w-xs truncate" title={i.description ?? ''} dir="ltr">{i.description}</td>
                     <td className="td text-xs text-ink/60" dir="ltr">{[i.mpn, i.manufacturer].filter(Boolean).join(' · ')}</td>
+                    {hasVendors && <td className="td text-xs" dir="ltr">{i.vendor_name}</td>}
                     <td className="td">{num(i.total_qty)}</td>
                     <td className="td text-ink/60">{i.level}</td>
                     <td className="td">{cat(i.category_id) ? <Badge color={cat(i.category_id)!.color}>{cat(i.category_id)!.name}</Badge> : <span className="text-xs text-ink/40">—</span>}</td>
@@ -144,6 +169,13 @@ export default function SpecClient({ projectId, items, files, categories }: { pr
                 ))}
               </tbody>
             </table>
+            {list.length > shown.length && (
+              <div className="flex items-center justify-center gap-3 border-t border-line p-3 text-sm text-ink/60">
+                מוצגים {shown.length} מתוך {list.length}
+                <button className="btn-ghost btn-sm" onClick={() => setLimit(limit + 300)}>הצג עוד</button>
+                <button className="btn-ghost btn-sm" onClick={() => setLimit(100000)}>הצג הכל</button>
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -155,7 +187,10 @@ export default function SpecClient({ projectId, items, files, categories }: { pr
       {edit && <ItemModal projectId={projectId} init={edit} categories={categories} onClose={() => setEdit(null)} />}
       <ConfirmDelete open={!!del} onClose={() => setDel(null)} busy={pending} phrase={del?.item ?? ''} title="מחיקת פריט"
         description="הפריט והצעות המחיר שלו יימחקו."
-        onConfirm={() => run(() => deleteItems(projectId, [del!.id]), { ok: 'הפריט נמחק', onDone: () => setDel(null) })} />
+        onConfirm={() => run(() => deleteItems(projectId, [del!.id]), { ok: 'הפריט נמחק', onDone: () => { setSel((s) => { const n = new Set(s); n.delete(del!.id); return n; }); setDel(null); } })} />
+      <ConfirmDelete open={delSel} onClose={() => setDelSel(false)} busy={pending} phrase="מחיקה" title={`מחיקת ${sel.size} פריטים`}
+        description={sel.size === items.length ? 'כל פריטי ה-BOM של הפרויקט יימחקו, יחד עם הצעות המחיר שלהם. אחר כך אפשר להעלות קובץ חדש.' : 'הפריטים שנבחרו והצעות המחיר שלהם יימחקו.'}
+        onConfirm={() => run(() => deleteItems(projectId, [...sel]), { ok: 'הפריטים נמחקו', onDone: () => { setDelSel(false); setSel(new Set()); } })} />
       <ConfirmDelete open={!!delFile} onClose={() => setDelFile(null)} busy={pending} phrase={delFile?.file_name ?? ''} title="מחיקת קובץ"
         description="הקובץ יימחק מהאחסון. הפריטים שכבר נקלטו יישארו."
         onConfirm={() => run(() => deleteBomFile(projectId, delFile!.id), { ok: 'הקובץ נמחק', onDone: () => setDelFile(null) })} />
@@ -187,7 +222,7 @@ function ImportReport({ s, onClose }: { s: ImportSummary; onClose: () => void })
 
 function ItemModal({ projectId, init, categories, onClose }: { projectId: string; init: Partial<BomItem>; categories: Category[]; onClose: () => void }) {
   const [f, setF] = useState({
-    item: init.item ?? '', revision: init.revision ?? '', description: init.description ?? '', mpn: init.mpn ?? '', manufacturer: init.manufacturer ?? '',
+    item: init.item ?? '', revision: init.revision ?? '', description: init.description ?? '', mpn: init.mpn ?? '', manufacturer: init.manufacturer ?? '', vendor_name: init.vendor_name ?? '',
     total_qty: String(init.total_qty ?? 1), category_id: init.category_id ?? '', sourcing: (init.sourcing ?? 'rfq') as Sourcing,
     internal_unit_cost: init.internal_unit_cost == null ? '' : String(init.internal_unit_cost), notes: init.notes ?? '',
   });
@@ -199,7 +234,7 @@ function ItemModal({ projectId, init, categories, onClose }: { projectId: string
     <Modal open onClose={onClose} title={init.id ? 'עריכת פריט' : 'פריט חדש'} size="lg"
       footer={<><button className="btn-ghost" onClick={onClose}>ביטול</button>
         <button className="btn" disabled={pending || !ok} onClick={() => run(() => saveItem(projectId, {
-          id: init.id, item: f.item, revision: f.revision || null, description: f.description || null, mpn: f.mpn || null, manufacturer: f.manufacturer || null,
+          id: init.id, item: f.item, revision: f.revision || null, description: f.description || null, mpn: f.mpn || null, manufacturer: f.manufacturer || null, vendor_name: f.vendor_name || null,
           total_qty: qty, category_id: f.category_id || null, sourcing: f.sourcing,
           internal_unit_cost: f.internal_unit_cost === '' ? null : Number(f.internal_unit_cost), notes: f.notes || null,
         }), { ok: 'נשמר', onDone: onClose })}>שמירה</button></>}>
@@ -209,6 +244,7 @@ function ItemModal({ projectId, init, categories, onClose }: { projectId: string
         <div className="sm:col-span-2"><label className="label" htmlFor="i3">תיאור</label><input id="i3" className="input" dir="ltr" value={f.description} onChange={set('description')} /></div>
         <div><label className="label" htmlFor="i4">MPN</label><input id="i4" className="input" dir="ltr" value={f.mpn} onChange={set('mpn')} /></div>
         <div><label className="label" htmlFor="i5">יצרן</label><input id="i5" className="input" dir="ltr" value={f.manufacturer} onChange={set('manufacturer')} /></div>
+        <div className="sm:col-span-2"><label className="label" htmlFor="i11">ספק (אם ידוע, משמש לשליחה לפי ספק)</label><input id="i11" className="input" value={f.vendor_name} onChange={set('vendor_name')} /></div>
         <div><label className="label" htmlFor="i6">כמות למערכת</label><input id="i6" type="number" min={0} step="any" className="input" dir="ltr" value={f.total_qty} onChange={set('total_qty')} /></div>
         <div>
           <label className="label" htmlFor="i7">קטגוריה</label>

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { NeedsMapping, parseBom, type ParsedItem } from '@/lib/bom-parser';
 import { UserError } from '@/lib/action';
 import type { ImportSummary } from '@/lib/bom-fields';
+import { fetchAllItems } from '@/lib/fetch-all';
 
 export const runtime = 'nodejs';
 export const maxDuration = 30;
@@ -14,7 +15,7 @@ const mappingSchema = z.object({
   cols: z.record(z.enum(['item', 'qty', 'level', 'desc', 'rev', 'uom', 'mpn', 'mfr', 'vendor', 'line']), z.number().int().min(1).max(200)),
 });
 
-/** הערות אוטומטיות לפריט חדש: חלופות MPN וספק שמופיעים בקובץ */
+/** הערות אוטומטיות לפריט חדש: חלופות MPN שמופיעות בקובץ (שם הספק נשמר בעמודה נפרדת) */
 function autoNotes(i: ParsedItem): string | null {
   const parts: string[] = [];
   const seen = new Set<string>(i.mpn ? [i.mpn.toUpperCase()] : []);
@@ -26,7 +27,6 @@ function autoNotes(i: ParsedItem): string | null {
     alts.push(a.manufacturer ? `${a.mpn || '?'} (${a.manufacturer})` : a.mpn);
   }
   if (alts.length) parts.push(`חלופות MPN: ${alts.join('; ')}`);
-  if (i.vendor) parts.push(`ספק בקובץ: ${i.vendor}`);
   return parts.length ? parts.join('\n').slice(0, 1000) : null;
 }
 const MAX = 4 * 1024 * 1024; // מגבלת הגוף של Vercel היא ~4.5MB
@@ -70,13 +70,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (bfErr || !bf) throw new UserError('שמירת רשומת הקובץ נכשלה');
 
     if (replace) await supabase.from('bom_items').delete().eq('project_id', id);
-    const { data: existing } = await supabase.from('bom_items').select('item').eq('project_id', id);
-    const have = new Set((existing ?? []).map((e) => e.item.toUpperCase()));
+    const existing = replace ? [] : await fetchAllItems<{ item: string }>(supabase, id, 'item');
+    const have = new Set(existing.map((e) => e.item.toUpperCase()));
 
     const base = (i: (typeof items)[number]) => ({
       project_id: id, bom_file_id: bf.id, row_index: i.row_index, item: i.item, revision: i.revision,
       description: i.description, uom: i.uom, mpn: i.mpn, manufacturer: i.manufacturer, level: i.level,
       total_qty: i.total_qty, occurrences: i.occurrences, is_assembly: i.is_assembly,
+      vendor_name: i.vendor ? i.vendor.slice(0, 120) : null,
     });
     const fresh = items.filter((i) => !have.has(i.item.toUpperCase())).map((i) => ({ ...base(i), notes: autoNotes(i), sourcing: i.is_assembly ? 'not_required' : 'rfq' }));
     const known = items.filter((i) => have.has(i.item.toUpperCase())).map(base);

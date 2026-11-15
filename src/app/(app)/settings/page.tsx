@@ -1,6 +1,6 @@
 import { PageHeader } from '@/components/ui';
 import { createClient } from '@/lib/supabase/server';
-import { resendConfigured } from '@/lib/email';
+import { emailStatus } from '@/lib/email';
 import SettingsForm from './SettingsForm';
 
 export default async function SettingsPage() {
@@ -10,12 +10,13 @@ export default async function SettingsPage() {
   return (
     <>
       <PageHeader title="הגדרות" subtitle="פרופיל ותבניות מייל לבקשות מחיר" />
-      <SettingsForm email={user?.email ?? ''} canSend={resendConfigured()} geminiOk={!!process.env.GEMINI_API_KEY}
+      <SettingsForm email={user?.email ?? ''} mail={emailStatus()} geminiOk={!!process.env.GEMINI_API_KEY}
         init={{
           display_name: s?.display_name ?? '', company: s?.company ?? '',
           email_subject_he: s?.email_subject_he ?? '', email_body_he: s?.email_body_he ?? '',
           email_subject_en: s?.email_subject_en ?? '', email_body_en: s?.email_body_en ?? '',
           email_signature: s?.email_signature ?? '',
+          default_tiers: (s?.default_tiers as number[] | null)?.length ? (s!.default_tiers as number[]) : [5, 10, 20, 40, 80],
         }} />
     </>
   );

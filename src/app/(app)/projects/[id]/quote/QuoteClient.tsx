@@ -30,6 +30,7 @@ export default function QuoteClient({ project, items, categories, quotes, suppli
   const [showParams, setShowParams] = useState(false);
   const [tierIdx, setTierIdx] = useState(0);
   const [q, setQ] = useState('');
+  const [limit, setLimit] = useState(200);
   const [fCat, setFCat] = useState('');
   const [fSup, setFSup] = useState('');
   const [fState, setFState] = useState('');
@@ -38,22 +39,27 @@ export default function QuoteClient({ project, items, categories, quotes, suppli
   const [delExtra, setDelExtra] = useState<ExtraCost | null>(null);
   const [delQuote, setDelQuote] = useState<Quote | null>(null);
 
-  const full = { ...project, ...p };
+  const full = useMemo(() => ({ ...project, ...p }), [project, p]);
   const supName = (id: string | null) => suppliers.find((s) => s.id === id)?.name ?? 'ללא ספק';
   const catById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const selected = useMemo(() => new Map(quotes.filter((x) => x.selected).map((x) => [x.bom_item_id, x])), [quotes]);
-  const S = useMemo(() => computeSummary(full, items, selected, categories, extras), [full, items, selected, categories, extras]); // eslint-disable-line react-hooks/exhaustive-deps
+  const S = useMemo(() => computeSummary(full, items, selected, categories, extras), [full, items, selected, categories, extras]);
+  const quotesByItem = useMemo(() => {
+    const m = new Map<string, Quote[]>();
+    for (const x of quotes) { const a = m.get(x.bom_item_id); if (a) a.push(x); else m.set(x.bom_item_id, [x]); }
+    return m;
+  }, [quotes]);
   const tiers = project.tiers;
   const tier = tiers[tierIdx] ?? tiers[0];
 
-  const rows = items.filter((i) => {
+  const rows = useMemo(() => items.filter((i) => {
     const l = S.lines.get(i.id)?.[tierIdx];
     const sq = selected.get(i.id);
     return (!q || `${i.item} ${i.description ?? ''}`.toLowerCase().includes(q.toLowerCase()))
       && (!fCat || (fCat === '__none' ? !i.category_id : i.category_id === fCat))
       && (!fSup || sq?.supplier_id === fSup)
       && (!fState || l?.state === fState);
-  });
+  }), [items, S, selected, q, fCat, fSup, fState, tierIdx]);
 
   const set = <K extends keyof typeof p>(k: K, v: (typeof p)[K]) => { setP({ ...p, [k]: v }); setDirty(true); };
   const numIn = (k: keyof typeof p, pct = false) => (
@@ -63,18 +69,11 @@ export default function QuoteClient({ project, items, categories, quotes, suppli
 
   if (!items.length) return <Empty title="אין נתונים לחישוב" hint="העלו BOM וקלטו מחירי ספקים" />;
 
-  const SumRow = ({ label, vals, bold, sub, money: m = true }: { label: string; vals: number[]; bold?: boolean; sub?: boolean; money?: boolean }) => (
-    <tr className={cn(bold && 'bg-paper/70 font-semibold')}>
-      <td className={cn('td', sub && 'ps-8 text-ink/60')}>{label}</td>
-      {vals.map((v, i) => <td key={i} className={cn('td text-end tabular-nums', i === tierIdx && 'bg-brand-soft/50')} dir="ltr">{m ? money(v) : num(v)}</td>)}
-    </tr>
-  );
-
   return (
     <div className="space-y-8">
       {/* כרטיסי מדרגות */}
       <section>
-        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3">
           {tiers.map((t, i) => (
             <button key={t} onClick={() => setTierIdx(i)} className={cn('card p-4 text-start transition-shadow', i === tierIdx ? 'ring-2 ring-brand' : 'hover:shadow-md')}>
               <p className="text-xs text-ink/50">{t} מערכות</p>
@@ -104,7 +103,7 @@ export default function QuoteClient({ project, items, categories, quotes, suppli
         <table className="w-full min-w-[640px]">
           <thead className="border-b border-line bg-paper/60"><tr><th className="th" />{tiers.map((t) => <th key={t} className="th text-end">{t} מערכות</th>)}</tr></thead>
           <tbody className="divide-y divide-line">
-            {S.groups.map((g) => <SumRow key={g.name} label={g.name} vals={g.totals} />)}
+            {S.groups.map((g) => <SumRow tierIdx={tierIdx} key={g.name} label={g.name} vals={g.totals} />)}
             {extras.map((e, i) => (
               <tr key={e.id}>
                 <td className="td">{e.name} <button className="icon-btn inline-flex h-6 w-6" aria-label="עריכה" onClick={() => setExtra(e)}><Pencil size={12} /></button>
@@ -113,15 +112,15 @@ export default function QuoteClient({ project, items, categories, quotes, suppli
               </tr>
             ))}
             <tr><td className="td" colSpan={tiers.length + 1}><button className="text-sm text-brand hover:underline" onClick={() => setExtra({ currency: 'USD', burden: true, amounts: {} })}>+ הוספת עלות נוספת (למשל צביעה)</button></td></tr>
-            <SumRow label="Total BOM" vals={S.bomTotal} bold />
-            <SumRow label="Burden" vals={S.burdenTotal} sub />
-            <SumRow label="BOM + Burden" vals={S.materials} bold />
-            <SumRow label="שעות עבודה" vals={S.laborHours} sub money={false} />
-            <SumRow label="Labor" vals={S.labor} />
-            <SumRow label="OH" vals={S.oh} />
-            <SumRow label="Sub total" vals={S.subtotal} bold />
-            <SumRow label="Profit" vals={S.profit} />
-            <SumRow label="TOTAL / מערכת" vals={S.total} bold />
+            <SumRow tierIdx={tierIdx} label="Total BOM" vals={S.bomTotal} bold />
+            <SumRow tierIdx={tierIdx} label="Burden" vals={S.burdenTotal} sub />
+            <SumRow tierIdx={tierIdx} label="BOM + Burden" vals={S.materials} bold />
+            <SumRow tierIdx={tierIdx} label="שעות עבודה" vals={S.laborHours} sub money={false} />
+            <SumRow tierIdx={tierIdx} label="Labor" vals={S.labor} />
+            <SumRow tierIdx={tierIdx} label="OH" vals={S.oh} />
+            <SumRow tierIdx={tierIdx} label="Sub total" vals={S.subtotal} bold />
+            <SumRow tierIdx={tierIdx} label="Profit" vals={S.profit} />
+            <SumRow tierIdx={tierIdx} label="TOTAL / מערכת" vals={S.total} bold />
           </tbody>
         </table>
       </section>
@@ -146,7 +145,7 @@ export default function QuoteClient({ project, items, categories, quotes, suppli
           </div>
           <div>
             <span className="label">שעות עבודה לפי מדרגה</span>
-            <div className="grid gap-3 sm:grid-cols-5">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-3">
               {tiers.map((t) => (
                 <div key={t}><label className="text-xs text-ink/60">{t} מערכות</label>
                   <input type="number" min={0} step="any" className="input" dir="ltr" value={p.labor_hours[String(t)] ?? ''} onChange={(e) => set('labor_hours', { ...p.labor_hours, [String(t)]: Number(e.target.value) })} /></div>
@@ -170,9 +169,9 @@ export default function QuoteClient({ project, items, categories, quotes, suppli
           <table className="w-full min-w-[960px]">
             <thead className="border-b border-line bg-paper/60"><tr>{['מק"ט', 'תיאור', 'קטגוריה', 'כמות', 'ספק / מקור', 'אספקה', `עלות ליחידה @${tier}`, 'סטטוס', ''].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
             <tbody className="divide-y divide-line">
-              {rows.map((i) => {
+              {rows.slice(0, limit).map((i) => {
                 const l = S.lines.get(i.id)?.[tierIdx];
-                const iq = quotes.filter((x) => x.bom_item_id === i.id);
+                const iq = quotesByItem.get(i.id) ?? [];
                 const sq = selected.get(i.id);
                 const c = i.category_id ? catById.get(i.category_id) : null;
                 return (
@@ -208,6 +207,13 @@ export default function QuoteClient({ project, items, categories, quotes, suppli
               })}
             </tbody>
           </table>
+          {rows.length > limit && (
+            <div className="flex items-center justify-center gap-3 border-t border-line p-3 text-sm text-ink/60">
+              מוצגים {limit} מתוך {rows.length}
+              <button className="btn-ghost btn-sm" onClick={() => setLimit(limit + 300)}>הצג עוד</button>
+              <button className="btn-ghost btn-sm" onClick={() => setLimit(100000)}>הצג הכל</button>
+            </div>
+          )}
         </div>
       </section>
 
@@ -218,6 +224,15 @@ export default function QuoteClient({ project, items, categories, quotes, suppli
       <ConfirmDelete open={!!delQuote} onClose={() => setDelQuote(null)} busy={pending} phrase="מחיקה" title="מחיקת הצעת מחיר" description="הצעת הספק תימחק מהחישוב."
         onConfirm={() => run(() => deleteQuote(project.id, delQuote!.id), { ok: 'נמחק', onDone: () => setDelQuote(null) })} />
     </div>
+  );
+}
+
+function SumRow({ label, vals, bold, sub, money: m = true, tierIdx }: { label: string; vals: number[]; bold?: boolean; sub?: boolean; money?: boolean; tierIdx: number }) {
+  return (
+    <tr className={cn(bold && 'bg-paper/70 font-semibold')}>
+      <td className={cn('td', sub && 'ps-8 text-ink/60')}>{label}</td>
+      {vals.map((v, i) => <td key={i} className={cn('td text-end tabular-nums', i === tierIdx && 'bg-brand-soft/50')} dir="ltr">{m ? money(v) : num(v)}</td>)}
+    </tr>
   );
 }
 
@@ -247,7 +262,7 @@ function QuoteModal({ projectId, tiers, suppliers, init, onClose }: { projectId:
         </div>
         <div>
           <span className="label">מחיר לכל מדרגה {pack ? '(לאריזה)' : '(ליחידה)'}</span>
-          <div className="grid gap-3 sm:grid-cols-5">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-3">
             {tiers.map((t) => <div key={t}><label className="text-xs text-ink/60">{t} מערכות</label><input type="number" min={0} step="any" className="input" dir="ltr" value={prices[String(t)]} onChange={(e) => setPrices({ ...prices, [String(t)]: e.target.value })} /></div>)}
           </div>
           <button type="button" className="mt-2 text-xs text-brand hover:underline" onClick={() => { const v = Object.values(prices).find((x) => x !== ''); if (v) setPrices(Object.fromEntries(tiers.map((t) => [String(t), v]))); }}>מילוי כל המדרגות באותו מחיר</button>
@@ -280,7 +295,7 @@ function ExtraModal({ projectId, tiers, init, onClose }: { projectId: string; ti
         </div>
         <div>
           <span className="label">עלות למערכת לכל מדרגה</span>
-          <div className="grid gap-3 sm:grid-cols-5">{tiers.map((t) => <div key={t}><label className="text-xs text-ink/60">{t} מערכות</label><input type="number" min={0} step="any" className="input" dir="ltr" value={amounts[String(t)]} onChange={(e) => setAmounts({ ...amounts, [String(t)]: e.target.value })} /></div>)}</div>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-3">{tiers.map((t) => <div key={t}><label className="text-xs text-ink/60">{t} מערכות</label><input type="number" min={0} step="any" className="input" dir="ltr" value={amounts[String(t)]} onChange={(e) => setAmounts({ ...amounts, [String(t)]: e.target.value })} /></div>)}</div>
         </div>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={burden} onChange={(e) => setBurden(e.target.checked)} /> להחיל Burden על עלות זו</label>
       </div>

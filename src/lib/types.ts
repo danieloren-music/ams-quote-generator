@@ -77,6 +77,7 @@ export interface BomItem {
   uom: string | null;
   mpn: string | null;
   manufacturer: string | null;
+  vendor_name: string | null;
   level: number;
   total_qty: number;
   occurrences: number;

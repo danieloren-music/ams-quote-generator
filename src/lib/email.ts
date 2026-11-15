@@ -1,6 +1,40 @@
 import { UserError } from './action';
 
-export const resendConfigured = () => !!(process.env.RESEND_API_KEY && process.env.RESEND_FROM);
+/* ---------- הגדרות Resend ----------
+ * POC: בלי דומיין. שולחים מ-onboarding@resend.dev (המייל החינמי של Resend).
+ * מגבלה של Resend במצב הזה: אפשר לשלוח רק לכתובת של בעל חשבון ה-Resend,
+ * לכן במצב sandbox כל מייל מופנה ל-RESEND_TEST_TO (ובגוף המייל מצוין למי הוא נועד במקור).
+ * בייצור: מאמתים דומיין, מגדירים RESEND_FROM עם הדומיין, וההפניה מתבטלת אוטומטית.
+ */
+const strip = (v?: string) => (v ?? '').trim().replace(/^["'`]+|["'`]+$/g, '').trim();
+const EMAIL_RE = /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/;
+const addrOf = (s: string) => (s.match(/<([^>]+)>/)?.[1] ?? s).trim();
+export const SANDBOX_FROM = 'AMS RFQ <onboarding@resend.dev>';
+
+export function emailConfig() {
+  const key = strip(process.env.RESEND_API_KEY);
+  const from = strip(process.env.RESEND_FROM) || SANDBOX_FROM;
+  const reply = strip(process.env.RESEND_REPLY_TO);
+  const testTo = strip(process.env.RESEND_TEST_TO).toLowerCase();
+  const sandbox = addrOf(from).toLowerCase().endsWith('@resend.dev');
+  return {
+    key, from, sandbox,
+    replyTo: reply && EMAIL_RE.test(addrOf(reply)) ? reply : undefined,
+    testTo: EMAIL_RE.test(testTo) ? testTo : '',
+    fromValid: EMAIL_RE.test(addrOf(from)),
+  };
+}
+
+/** האם אפשר לשלוח כרגע מהמערכת (מפתח קיים, ובמצב sandbox גם כתובת בדיקה) */
+export function emailStatus() {
+  const c = emailConfig();
+  let problem: string | null = null;
+  if (!c.key) problem = 'חסר RESEND_API_KEY';
+  else if (!c.fromValid) problem = 'הערך של RESEND_FROM אינו תקין. הפורמט: AMS RFQ <onboarding@resend.dev>';
+  else if (c.sandbox && !c.testTo) problem = 'חסר RESEND_TEST_TO: הכתובת איתה נרשמתם ל-Resend (במצב בדיקה Resend שולח רק אליה)';
+  return { ready: !problem, problem, sandbox: c.sandbox, from: c.from, replyTo: c.replyTo ?? null, testTo: c.testTo || null };
+}
+export const resendConfigured = () => emailStatus().ready;
 
 /** מונע Header Injection בנושא המייל */
 export const cleanHeader = (s: string) => s.replace(/[\r\n\u2028\u2029]+/g, ' ').trim().slice(0, 250);
@@ -16,29 +50,58 @@ export function newRefCode() {
 }
 export const REF_REGEX = /RFQ-[A-HJ-NP-Z2-9]{6}/g;
 
+function resendMessage(status: number, msg: string | undefined) {
+  const m = (msg ?? '').slice(0, 200);
+  if (status === 401) return 'RESEND_API_KEY לא תקין או נמחק. צרו מפתח חדש ב-Resend ועדכנו ב-Vercel';
+  if (status === 403 && /own email|testing emails/i.test(m)) return 'במצב בדיקה Resend שולח רק לכתובת של בעל החשבון. ודאו ש-RESEND_TEST_TO זהה לכתובת שנרשמתם איתה ל-Resend';
+  if (status === 403 && /domain/i.test(m)) return 'הדומיין ב-RESEND_FROM לא מאומת ב-Resend. לבדיקות השתמשו ב-AMS RFQ <onboarding@resend.dev>';
+  if (status === 403) return `Resend דחה את השליחה: ${m || 'אין הרשאה'}`;
+  if (status === 422) return `Resend דחה את הבקשה: ${m || 'פרטי מייל לא תקינים'}`;
+  if (status === 429) return 'חריגה ממגבלת הקצב של Resend. נסו שוב בעוד רגע';
+  return `שליחת המייל נכשלה (${status})${m ? `: ${m}` : ''}`;
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 export async function sendWithResend(o: {
   to: string[]; subject: string; text: string; attachment?: { filename: string; content: Buffer };
 }) {
-  const key = process.env.RESEND_API_KEY;
-  const from = process.env.RESEND_FROM;
-  if (!key || !from) throw new UserError('שליחה דרך Resend לא מוגדרת');
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      from,
-      to: o.to,
-      reply_to: process.env.RESEND_REPLY_TO || undefined,
-      subject: cleanHeader(o.subject),
-      text: o.text,
-      attachments: o.attachment
-        ? [{ filename: o.attachment.filename, content: o.attachment.content.toString('base64') }]
-        : undefined,
-    }),
-    signal: AbortSignal.timeout(30_000),
+  const st = emailStatus();
+  if (!st.ready) throw new UserError(st.problem ?? 'שליחה דרך Resend לא מוגדרת');
+  const c = emailConfig();
+
+  let to = o.to;
+  let text = o.text;
+  if (c.sandbox) {
+    to = [c.testTo];
+    text = `[מצב בדיקה (POC): המייל נועד במקור אל ${o.to.join(', ')} והופנה אליך]\n\n${o.text}`;
+  }
+  const payload = JSON.stringify({
+    from: c.from, to, reply_to: c.replyTo, subject: cleanHeader(o.subject), text,
+    attachments: o.attachment ? [{ filename: o.attachment.filename, content: o.attachment.content.toString('base64') }] : undefined,
   });
-  if (!res.ok) {
-    console.error('resend http', res.status);
-    throw new UserError('שליחת המייל נכשלה (בדקו את הגדרות Resend והדומיין)');
+
+  // Resend מוגבל ל-2 בקשות בשנייה: ניסיון חוזר על 429 / שגיאת שרת
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${c.key}`, 'Content-Type': 'application/json' },
+        body: payload,
+        signal: AbortSignal.timeout(25_000),
+      });
+    } catch (e) {
+      console.error('resend fetch', (e as Error)?.name, (e as Error)?.message);
+      if (attempt < 2) { await sleep(800); continue; }
+      throw new UserError('אין תקשורת עם Resend. נסו שוב בעוד רגע');
+    }
+    if (res.ok) return;
+    if ((res.status === 429 || res.status >= 500) && attempt < 2) {
+      await sleep((Number(res.headers.get('retry-after')) || 0) * 1000 || 700 * (attempt + 1));
+      continue;
+    }
+    const j = (await res.json().catch(() => null)) as { name?: string; message?: string } | null;
+    console.error('resend http', res.status, j?.name, j?.message); // הסיבה האמיתית נשמרת ב-Vercel Logs
+    throw new UserError(resendMessage(res.status, j?.message));
   }
 }

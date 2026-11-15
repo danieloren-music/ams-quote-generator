@@ -17,7 +17,8 @@ const LOW = 0.7;
 
 export default function CategoriesClient({ projectId, items, categories }: { projectId: string; items: BomItem[]; categories: Category[] }) {
   const { run, pending, router } = useAction();
-  const [view, setView] = useState<'board' | 'list'>('board');
+  const [view, setView] = useState<'board' | 'list'>('list');
+  const [limit, setLimit] = useState(200);
   const [q, setQ] = useState('');
   const [onlyReview, setOnlyReview] = useState(false);
   const [showEmpty, setShowEmpty] = useState(false);
@@ -39,7 +40,7 @@ export default function CategoriesClient({ projectId, items, categories }: { pro
     try {
       let remaining = pendingAi;
       let guard = 0;
-      while (remaining > 0 && guard++ < 100) {
+      while (remaining > 0 && guard++ < 200) {
         const res = await fetch(`/api/projects/${projectId}/categorize`, { method: 'POST' });
         const j = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(j.error || 'הסיווג נכשל');
@@ -74,18 +75,6 @@ export default function CategoriesClient({ projectId, items, categories }: { pro
     ...categories.filter((c) => showEmpty || items.some((i) => i.category_id === c.id)).map((c) => ({ id: c.id as string | null, name: c.name, color: c.color })),
   ];
 
-  const Card = ({ i }: { i: BomItem }) => (
-    <div draggable onDragStart={() => setDragId(i.id)} onDragEnd={() => setDragId(null)}
-      className={cn('cursor-grab rounded-lg border border-line bg-white p-2.5 text-xs shadow-sm active:cursor-grabbing', dragId === i.id && 'opacity-40')}>
-      <div className="flex items-start justify-between gap-1">
-        <b dir="ltr">{i.item}</b>
-        {needsReview(i) && i.category_id && <AlertTriangle size={13} className="shrink-0 text-amber-600" aria-label="לבדיקה" />}
-      </div>
-      <p className="mt-0.5 line-clamp-2 text-ink/60" dir="ltr">{i.description}</p>
-      <p className="mt-1 text-ink/40">כמות: {num(i.total_qty)}</p>
-    </div>
-  );
-
   return (
     <div className="space-y-4">
       <div className="card flex flex-wrap items-center gap-2 p-3">
@@ -99,8 +88,8 @@ export default function CategoriesClient({ projectId, items, categories }: { pro
         </div>
         <label className="flex items-center gap-1.5 text-sm"><input type="checkbox" checked={onlyReview} onChange={(e) => setOnlyReview(e.target.checked)} /> לבדיקה בלבד</label>
         <div className="flex overflow-hidden rounded-lg border border-line">
-          <button className={cn('px-3 py-2', view === 'board' ? 'bg-brand text-white' : 'bg-white')} onClick={() => setView('board')} aria-label="תצוגת לוח"><LayoutGrid size={16} /></button>
-          <button className={cn('px-3 py-2', view === 'list' ? 'bg-brand text-white' : 'bg-white')} onClick={() => setView('list')} aria-label="תצוגת רשימה"><List size={16} /></button>
+          <button className={cn('flex items-center gap-1.5 px-3 py-2 text-sm', view === 'list' ? 'bg-brand text-white' : 'bg-white')} onClick={() => setView('list')} aria-label="תצוגת רשימה"><List size={16} /> רשימה</button>
+          <button className={cn('flex items-center gap-1.5 px-3 py-2 text-sm', view === 'board' ? 'bg-brand text-white' : 'bg-white')} onClick={() => setView('board')} aria-label="תצוגת לוח (גרירה)"><LayoutGrid size={16} /> לוח</button>
         </div>
         <button className="btn-ghost" onClick={() => setNewCat(true)}><Plus size={15} /> קטגוריה</button>
         <button className="btn-ghost" onClick={exportCsv}><Download size={15} /> CSV</button>
@@ -122,7 +111,8 @@ export default function CategoriesClient({ projectId, items, categories }: { pro
                     <span className="ms-auto text-xs font-normal text-ink/50">{colItems.length}</span>
                   </div>
                   <div className="max-h-[60vh] space-y-2 overflow-y-auto pe-0.5">
-                    {colItems.map((i) => <Card key={i.id} i={i} />)}
+                    {colItems.slice(0, 100).map((i) => <ItemCard key={i.id} i={i} dragging={dragId === i.id} review={needsReview(i) && !!i.category_id} onDragStart={() => setDragId(i.id)} onDragEnd={() => setDragId(null)} />)}
+                    {colItems.length > 100 && <p className="px-2 py-2 text-center text-xs text-ink/50">ועוד {colItems.length - 100} פריטים. השתמשו בחיפוש או בתצוגת הרשימה</p>}
                     {!colItems.length && <p className="px-2 py-4 text-center text-xs text-ink/40">גררו לכאן פריטים</p>}
                   </div>
                 </div>
@@ -149,7 +139,7 @@ export default function CategoriesClient({ projectId, items, categories }: { pro
               {['מק"ט', 'תיאור', 'כמות', 'קטגוריה', 'ביטחון'].map((h) => <th key={h} className="th">{h}</th>)}
             </tr></thead>
             <tbody className="divide-y divide-line">
-              {visible.map((i) => (
+              {visible.slice(0, limit).map((i) => (
                 <tr key={i.id} className={cn(needsReview(i) && 'bg-amber-50/40')}>
                   <td className="td"><input type="checkbox" aria-label="בחירה" checked={sel.has(i.id)} onChange={(e) => { const n = new Set(sel); e.target.checked ? n.add(i.id) : n.delete(i.id); setSel(n); }} /></td>
                   <td className="td font-medium" dir="ltr">{i.item}</td>
@@ -167,6 +157,13 @@ export default function CategoriesClient({ projectId, items, categories }: { pro
               ))}
             </tbody>
           </table>
+          {visible.length > limit && (
+            <div className="flex items-center justify-center gap-3 border-t border-line p-3 text-sm text-ink/60">
+              מוצגים {limit} מתוך {visible.length}
+              <button className="btn-ghost btn-sm" onClick={() => setLimit(limit + 300)}>הצג עוד</button>
+              <button className="btn-ghost btn-sm" onClick={() => setLimit(100000)}>הצג הכל</button>
+            </div>
+          )}
         </div>
       )}
       <p className="text-xs text-ink/50">שיוך ידני נשמר גם בסיווג מחדש. קטגוריות שמוגדרות כ"לא דורשות הצעת מחיר" (כמו מסמכים והרכבות) מסומנות אוטומטית כך ולא יישלחו לספקים.</p>
@@ -186,5 +183,19 @@ function NewCategory({ onClose }: { onClose: () => void }) {
       <input id="nc" className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
       <p className="mt-2 text-xs text-ink/50">אפשר להגדיר צבע וקבוצת Burden בעמוד "ספקים וקטגוריות".</p>
     </Modal>
+  );
+}
+
+function ItemCard({ i, dragging, review, onDragStart, onDragEnd }: { i: BomItem; dragging: boolean; review: boolean; onDragStart: () => void; onDragEnd: () => void }) {
+  return (
+    <div draggable onDragStart={onDragStart} onDragEnd={onDragEnd}
+      className={cn('cursor-grab rounded-lg border border-line bg-white p-2.5 text-xs shadow-sm active:cursor-grabbing', dragging && 'opacity-40')}>
+      <div className="flex items-start justify-between gap-1">
+        <b dir="ltr">{i.item}</b>
+        {review && <AlertTriangle size={13} className="shrink-0 text-amber-600" aria-label="לבדיקה" />}
+      </div>
+      <p className="mt-0.5 line-clamp-2 text-ink/60" dir="ltr">{i.description}</p>
+      <p className="mt-1 text-ink/40">כמות: {num(i.total_qty)}</p>
+    </div>
   );
 }

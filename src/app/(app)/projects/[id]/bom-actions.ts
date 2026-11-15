@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { action, must, UserError } from '@/lib/action';
 
 const id = z.string().uuid();
+const MAX_IDS = 20000;
 const sourcing = z.enum(['rfq', 'stock', 'internal', 'not_required']);
 
 const item = z.object({
@@ -13,6 +14,7 @@ const item = z.object({
   description: z.string().trim().max(500).nullable().optional(),
   mpn: z.string().trim().max(120).nullable().optional(),
   manufacturer: z.string().trim().max(120).nullable().optional(),
+  vendor_name: z.string().trim().max(120).nullable().optional(),
   total_qty: z.number().min(0).max(1e9),
   category_id: id.nullable().optional(),
   sourcing,
@@ -20,13 +22,19 @@ const item = z.object({
   notes: z.string().trim().max(1000).nullable().optional(),
 });
 
+/** מסנן .in() עם אלפי מזהים חורג ממגבלת אורך ה-URL של PostgREST, לכן מריצים בחבילות */
+type Db = { data: unknown; error: { code?: string; message: string } | null };
+async function eachChunk(ids: string[], fn: (chunk: string[]) => PromiseLike<Db>) {
+  for (let i = 0; i < ids.length; i += 100) must(await fn(ids.slice(i, i + 100)));
+}
+
 export async function saveItem(projectId: string, input: z.infer<typeof item>) {
   return action(async ({ supabase }) => {
     id.parse(projectId);
     const v = item.parse(input);
     const row = {
       item: v.item, revision: v.revision || null, description: v.description || null, mpn: v.mpn || null,
-      manufacturer: v.manufacturer || null, total_qty: v.total_qty, sourcing: v.sourcing,
+      manufacturer: v.manufacturer || null, vendor_name: v.vendor_name || null, total_qty: v.total_qty, sourcing: v.sourcing,
       internal_unit_cost: v.internal_unit_cost ?? null, notes: v.notes || null,
       category_id: v.category_id ?? null, category_source: v.category_id ? 'manual' : 'none',
     };
@@ -38,8 +46,8 @@ export async function saveItem(projectId: string, input: z.infer<typeof item>) {
 export async function deleteItems(projectId: string, ids: string[]) {
   return action(async ({ supabase }) => {
     id.parse(projectId);
-    z.array(id).min(1).max(2000).parse(ids);
-    must(await supabase.from('bom_items').delete().eq('project_id', projectId).in('id', ids));
+    z.array(id).min(1).max(MAX_IDS).parse(ids);
+    await eachChunk(ids, (c) => supabase.from('bom_items').delete().eq('project_id', projectId).in('id', c));
   });
 }
 
@@ -47,14 +55,14 @@ export async function deleteItems(projectId: string, ids: string[]) {
 export async function setItemsCategory(projectId: string, ids: string[], categoryId: string | null) {
   return action(async ({ supabase }) => {
     id.parse(projectId);
-    z.array(id).min(1).max(2000).parse(ids);
+    z.array(id).min(1).max(MAX_IDS).parse(ids);
     const patch: Record<string, unknown> = categoryId
       ? { category_id: categoryId, category_source: 'manual', category_confidence: 1 }
       : { category_id: null, category_source: 'none', category_confidence: null };
-    must(await supabase.from('bom_items').update(patch).eq('project_id', projectId).in('id', ids));
+    await eachChunk(ids, (c) => supabase.from('bom_items').update(patch).eq('project_id', projectId).in('id', c));
     if (categoryId) {
       const c = must(await supabase.from('categories').select('requires_rfq').eq('id', categoryId).single());
-      if (!c.requires_rfq) must(await supabase.from('bom_items').update({ sourcing: 'not_required' }).eq('project_id', projectId).in('id', ids).eq('sourcing', 'rfq'));
+      if (!c.requires_rfq) await eachChunk(ids, (ch) => supabase.from('bom_items').update({ sourcing: 'not_required' }).eq('project_id', projectId).in('id', ch).eq('sourcing', 'rfq'));
     }
   });
 }
@@ -62,9 +70,9 @@ export async function setItemsCategory(projectId: string, ids: string[], categor
 export async function setItemsSourcing(projectId: string, ids: string[], s: z.infer<typeof sourcing>) {
   return action(async ({ supabase }) => {
     id.parse(projectId);
-    z.array(id).min(1).max(2000).parse(ids);
+    z.array(id).min(1).max(MAX_IDS).parse(ids);
     sourcing.parse(s);
-    must(await supabase.from('bom_items').update({ sourcing: s }).eq('project_id', projectId).in('id', ids));
+    await eachChunk(ids, (c) => supabase.from('bom_items').update({ sourcing: s }).eq('project_id', projectId).in('id', c));
   });
 }
 

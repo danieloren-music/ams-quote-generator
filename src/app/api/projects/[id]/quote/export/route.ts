@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { fetchAllItems } from '@/lib/fetch-all';
 import { buildQuoteXlsx } from '@/lib/excel';
 import { computeSummary } from '@/lib/pricing';
 import { SOURCING_LABELS, type BomItem, type Category, type ExtraCost, type Project, type Quote } from '@/lib/types';
@@ -11,9 +12,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: 'נדרשת התחברות' }, { status: 401 });
-  const [{ data: project }, { data: items }, { data: cats }, { data: quotes }, { data: sups }, { data: extras }] = await Promise.all([
+  const [{ data: project }, items, { data: cats }, { data: quotes }, { data: sups }, { data: extras }] = await Promise.all([
     supabase.from('projects').select('*').eq('id', id).single(),
-    supabase.from('bom_items').select('*').eq('project_id', id).order('row_index'),
+    fetchAllItems<BomItem>(supabase, id),
     supabase.from('categories').select('id,name,color,burden_group,requires_rfq,sort'),
     supabase.from('quotes').select('*').eq('project_id', id).eq('selected', true),
     supabase.from('suppliers').select('id,name'),
@@ -21,7 +22,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   ]);
   if (!project) return NextResponse.json({ error: 'לא נמצא' }, { status: 404 });
   const P = project as unknown as Project;
-  const I = (items ?? []) as BomItem[];
+  const I = items;
   const C = (cats ?? []) as Category[];
   const Q = new Map(((quotes ?? []) as Quote[]).map((q) => [q.bom_item_id, q]));
   const S = computeSummary(P, I, Q, C, (extras ?? []) as ExtraCost[]);

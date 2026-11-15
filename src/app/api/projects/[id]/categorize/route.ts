@@ -5,7 +5,8 @@ import { UserError } from '@/lib/action';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
-const BATCH = 25;
+const CHUNK = 40;      // פריטים לקריאת Gemini אחת
+const PARALLEL = 3;    // קריאות במקביל בכל בקשה: ~120 פריטים בכל סבב
 
 export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -17,24 +18,35 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     if (!cats?.length) throw new UserError('אין קטגוריות. הוסיפו קטגוריות בעמוד הספקים');
     const { data: items } = await supabase.from('bom_items')
       .select('id,item,description,mpn,manufacturer')
-      .eq('project_id', id).is('category_id', null).eq('category_source', 'none').limit(BATCH);
+      .eq('project_id', id).is('category_id', null).eq('category_source', 'none').order('row_index').limit(CHUNK * PARALLEL);
 
+    let processed = 0;
     if (items?.length) {
-      const list = items.map((it, idx) => ({ idx, item: it.item, description: it.description, mpn: it.mpn, manufacturer: it.manufacturer }));
-      const results = await categorizeItems(cats, list);
       const byName = new Map(cats.map((c) => [c.name, c.id]));
-      const saved = await Promise.all(items.map((it, idx) => {
-        const r = results.find((x) => x.idx === idx);
-        const catId = r ? byName.get(r.category) ?? null : null;
-        return supabase.from('bom_items').update({
-          category_id: catId, category_source: 'ai', category_confidence: catId ? Math.max(0, Math.min(1, r?.confidence ?? 0)) : 0,
-        }).eq('id', it.id).eq('project_id', id);
+      const chunks: typeof items[] = [];
+      for (let k = 0; k < items.length; k += CHUNK) chunks.push(items.slice(k, k + CHUNK));
+      // כל חבילה רצה במקביל; כישלון של חבילה אחת לא מאבד את האחרות
+      const settled = await Promise.allSettled(chunks.map(async (chunk) => {
+        const list = chunk.map((it, idx) => ({ idx, item: it.item, description: it.description, mpn: it.mpn, manufacturer: it.manufacturer }));
+        const results = await categorizeItems(cats, list);
+        const saved = await Promise.all(chunk.map((it, idx) => {
+          const r = results.find((x) => x.idx === idx);
+          const catId = r ? byName.get(r.category) ?? null : null;
+          return supabase.from('bom_items').update({
+            category_id: catId, category_source: 'ai', category_confidence: catId ? Math.max(0, Math.min(1, r?.confidence ?? 0)) : 0,
+          }).eq('id', it.id).eq('project_id', id);
+        }));
+        const failed = saved.find((r) => r.error);
+        if (failed?.error) {
+          console.error('categorize save', failed.error.code, failed.error.message);
+          throw new UserError(`שמירת הסיווג נכשלה [${failed.error.code ?? '?'}]`);
+        }
       }));
-      const failed = saved.find((r) => r.error);
-      if (failed?.error) {
-        console.error('categorize save', failed.error.code, failed.error.message);
-        throw new UserError(`שמירת הסיווג נכשלה [${failed.error.code ?? '?'}]`);
-      }
+      const bad = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected');
+      if (bad.length === settled.length) throw bad[0].reason; // הכל נכשל: מציגים את הסיבה
+      if (bad.length) console.error('categorize partial failure', bad.length, '/', settled.length);
+      processed = settled.reduce((n, r, i) => n + (r.status === 'fulfilled' ? chunks[i].length : 0), 0);
+
       // קטגוריות שלא דורשות RFQ
       const { data: noRfq } = await supabase.from('categories').select('id').eq('requires_rfq', false);
       if (noRfq?.length) await supabase.from('bom_items').update({ sourcing: 'not_required' })
@@ -42,11 +54,10 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     }
     const { count } = await supabase.from('bom_items').select('*', { count: 'exact', head: true })
       .eq('project_id', id).is('category_id', null).eq('category_source', 'none');
-    return NextResponse.json({ ok: true, processed: items?.length ?? 0, remaining: count ?? 0 });
+    return NextResponse.json({ ok: true, processed, remaining: count ?? 0 });
   } catch (e) {
     if (e instanceof UserError) return NextResponse.json({ error: e.message }, { status: 400 });
     console.error('categorize', e);
-    const d = e instanceof Error ? `${e.name}: ${e.message}`.slice(0, 140) : '';
-    return NextResponse.json({ error: `אירעה שגיאה בסיווג${d ? ` (${d})` : ''}` }, { status: 500 });
+    return NextResponse.json({ error: 'אירעה שגיאה בסיווג. נסו שוב' }, { status: 500 });
   }
 }

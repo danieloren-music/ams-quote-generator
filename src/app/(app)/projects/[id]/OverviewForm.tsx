@@ -3,17 +3,19 @@
 import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import ConfirmDelete from '@/components/ConfirmDelete';
+import TierEditor, { cleanTiers } from '@/components/TierEditor';
 import { useAction } from '@/components/useAction';
 import { STATUS_LABELS, type Customer, type Project } from '@/lib/types';
 import { deleteProject, updateProject } from '../actions';
 
 export default function OverviewForm({ project, customers }: { project: Project; customers: Pick<Customer, 'id' | 'name'>[] }) {
-  const [f, setF] = useState({ name: project.name, customer_id: project.customer_id ?? '', description: project.description ?? '', status: project.status, tiers: project.tiers.join(', ') });
+  const [f, setF] = useState({ name: project.name, customer_id: project.customer_id ?? '', description: project.description ?? '', status: project.status });
+  const [tiers, setTiers] = useState<number[]>(project.tiers);
   const [del, setDel] = useState(false);
   const { run, pending } = useAction();
 
-  const parsedTiers = f.tiers.split(/[,\s]+/).filter(Boolean).map(Number);
-  const tiersOk = parsedTiers.length > 0 && parsedTiers.length <= 8 && parsedTiers.every((n) => Number.isInteger(n) && n > 0);
+  const tiersOk = tiers.length > 0;
+  const tiersChanged = cleanTiers(tiers).join() !== project.tiers.join();
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_20rem]">
@@ -38,14 +40,14 @@ export default function OverviewForm({ project, customers }: { project: Project;
               {Object.entries(STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </div>
-          <div>
-            <label className="label" htmlFor="t">מדרגות כמות (מספר מערכות)</label>
-            <input id="t" className="input" dir="ltr" value={f.tiers} onChange={(e) => setF({ ...f, tiers: e.target.value })} />
-            <p className="mt-1 text-xs text-ink/50">הספקים יתבקשו לתמחר לכל מדרגה. עד 8 מדרגות.</p>
-          </div>
+        </div>
+        <div>
+          <span className="label">מדרגות כמות (מספר מערכות)</span>
+          <TierEditor value={tiers} onChange={setTiers} />
+          {tiersChanged && <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">שינוי מדרגות: שעות עבודה ועלויות נוספות למדרגה חדשה יועתקו מהמדרגה הקרובה (כדאי לעדכן בהצעת המחיר). מחירי ספקים שכבר נקלטו למדרגה אחרת יחושבו כ״הערכה״, ואפשר לבקש מהספקים מחיר מעודכן.</p>}
         </div>
         <button className="btn" disabled={pending || !f.name.trim() || !tiersOk}
-          onClick={() => run(() => updateProject(project.id, { name: f.name, customer_id: f.customer_id || null, description: f.description || null, status: f.status, tiers: parsedTiers }), { ok: 'נשמר' })}>
+          onClick={() => run(() => updateProject(project.id, { name: f.name, customer_id: f.customer_id || null, description: f.description || null, status: f.status, tiers: cleanTiers(tiers) }), { ok: 'נשמר' })}>
           שמירת שינויים
         </button>
       </section>

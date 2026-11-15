@@ -4,13 +4,15 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { Plus, Search } from 'lucide-react';
 import Modal from '@/components/Modal';
+import TierEditor from '@/components/TierEditor';
 import { Badge, Empty, PageHeader } from '@/components/ui';
 import { useAction } from '@/components/useAction';
 import { dateHe } from '@/lib/format';
 import { STATUS_LABELS, type Customer, type Project } from '@/lib/types';
 import { createProject } from './actions';
 
-export default function ProjectsClient({ projects, customers }: { projects: (Project & { items: number })[]; customers: Pick<Customer, 'id' | 'name'>[] }) {
+export default function ProjectsClient({ projects, customers, defaultTiers }: { projects: (Project & { items: number })[]; customers: Pick<Customer, 'id' | 'name'>[]; defaultTiers: number[] }) {
+  const [tiers, setTiers] = useState<number[]>(defaultTiers);
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('all');
@@ -59,7 +61,7 @@ export default function ProjectsClient({ projects, customers }: { projects: (Pro
 
       <Modal open={open} onClose={() => setOpen(false)} title="פרויקט חדש"
         footer={<><button className="btn-ghost" onClick={() => setOpen(false)}>ביטול</button>
-          <button className="btn" disabled={pending || !f.name.trim()} onClick={() => run(() => createProject({ name: f.name, customer_id: newCust?.trim() ? null : (f.customer_id || null), customer_name: newCust?.trim() || null, description: f.description || null }), { ok: 'הפרויקט נוצר' })}>יצירה</button></>}>
+          <button className="btn" disabled={pending || !f.name.trim()} onClick={() => run(() => createProject({ name: f.name, customer_id: newCust?.trim() ? null : (f.customer_id || null), customer_name: newCust?.trim() || null, description: f.description || null, tiers }), { ok: 'הפרויקט נוצר' })}>יצירה</button></>}>
         <div className="space-y-4">
           <div><label className="label" htmlFor="pn">שם הפרויקט / מק"ט</label><input id="pn" className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus /></div>
           <div>
@@ -82,6 +84,7 @@ export default function ProjectsClient({ projects, customers }: { projects: (Pro
             )}
           </div>
           <div><label className="label" htmlFor="pd">תיאור וייעוד הפרויקט</label><textarea id="pd" className="input" rows={3} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></div>
+          <div><span className="label">מדרגות כמות (מספר מערכות)</span><TierEditor value={tiers} onChange={setTiers} /></div>
         </div>
       </Modal>
     </>

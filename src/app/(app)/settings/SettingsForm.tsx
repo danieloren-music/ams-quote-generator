@@ -1,13 +1,16 @@
 'use client';
 
 import { useState } from 'react';
-import { CheckCircle2, CircleAlert } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Send } from 'lucide-react';
+import TierEditor from '@/components/TierEditor';
 import { useAction } from '@/components/useAction';
-import { saveSettings } from './actions';
+import { toast } from '@/lib/toast';
+import { saveSettings, sendTestEmail } from './actions';
 
-type S = { display_name: string; company: string; email_subject_he: string; email_body_he: string; email_subject_en: string; email_body_en: string; email_signature: string };
+type S = { display_name: string; company: string; email_subject_he: string; email_body_he: string; email_subject_en: string; email_body_en: string; email_signature: string; default_tiers: number[] };
+type Mail = { ready: boolean; problem: string | null; sandbox: boolean; from: string; replyTo: string | null; testTo: string | null };
 
-export default function SettingsForm({ init, email, canSend, geminiOk }: { init: S; email: string; canSend: boolean; geminiOk: boolean }) {
+export default function SettingsForm({ init, email, mail, geminiOk }: { init: S; email: string; mail: Mail; geminiOk: boolean }) {
   const [s, setS] = useState(init);
   const { run, pending } = useAction();
   const set = (k: keyof S) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setS({ ...s, [k]: e.target.value });
@@ -27,6 +30,14 @@ export default function SettingsForm({ init, email, canSend, geminiOk }: { init:
             <div><label className="label" htmlFor="co">חברה</label><input id="co" className="input" value={s.company} onChange={set('company')} /></div>
           </div>
           <p className="text-xs text-ink/50">מחוברת כ- <span dir="ltr">{email}</span></p>
+        </section>
+
+        <section className="card space-y-3 p-5">
+          <div>
+            <h2 className="font-semibold">מדרגות כמות ברירת מחדל</h2>
+            <p className="mt-1 text-xs text-ink/60">מדרגות שיוצעו בכל פרויקט חדש. בכל פרויקט אפשר לשנות אותן בנפרד.</p>
+          </div>
+          <TierEditor value={s.default_tiers} onChange={(t) => setS({ ...s, default_tiers: t })} />
         </section>
 
         <section className="card space-y-4 p-5">
@@ -55,7 +66,16 @@ export default function SettingsForm({ init, email, canSend, geminiOk }: { init:
       <aside className="card h-fit space-y-4 p-5">
         <h2 className="font-semibold">סטטוס חיבורים</h2>
         <Status ok={geminiOk} label="Gemini (AI)" hint={geminiOk ? 'מחובר' : 'חסר GEMINI_API_KEY במשתני הסביבה'} />
-        <Status ok={canSend} label="שליחת מייל (Resend)" hint={canSend ? 'שליחה ישירה מהמערכת פעילה' : 'לא מוגדר. המערכת תכין מייל מוכן וקובץ מצורף להורדה'} />
+        <Status ok={mail.ready} label="שליחת מייל (Resend)"
+          hint={mail.ready ? (mail.sandbox ? `מצב בדיקה (POC): כל המיילים מופנים אל ${mail.testTo}` : 'שליחה ישירה מהמערכת פעילה') : `${mail.problem}. עד שיוגדר, המערכת מכינה מייל מוכן וקובץ להורדה`} />
+        {mail.ready && (
+          <div className="space-y-2 rounded-lg bg-paper p-3 text-xs text-ink/70">
+            <p dir="ltr">From: {mail.from}</p>
+            <p dir="ltr">Reply-To: {mail.replyTo ?? '— (לא הוגדר! תשובות ספקים לא יגיעו אליכם)'}</p>
+            <button className="btn-ghost btn-sm" disabled={pending}
+              onClick={() => run(() => sendTestEmail(), { refresh: false, onDone: (to) => toast(`מייל בדיקה נשלח אל ${to}`) })}><Send size={13} /> שליחת מייל בדיקה</button>
+          </div>
+        )}
       </aside>
     </div>
   );

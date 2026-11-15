@@ -1,5 +1,5 @@
 -- =====================================================================
--- AMS RFQ - סכמה מלאה (גרסה 2). להרצה ב-Supabase SQL Editor על פרויקט חדש.
+-- AMS RFQ - סכמה מלאה (גרסה 0.5). להרצה ב-Supabase SQL Editor על פרויקט חדש.
 -- אם כבר הרצת את הגרסה הקודמת, הריצו קודם:
 --   drop schema public cascade; create schema public;
 --   grant usage on schema public to anon, authenticated, service_role;
@@ -19,6 +19,7 @@ create table user_settings (
   email_subject_en text not null default 'Request for Quotation – {{project}} – {{category}} [{{ref}}]',
   email_body_en text not null default E'Hello {{supplier}},\n\nPlease find attached the list of required parts. We kindly ask for your quotation.\nPlease quote unit prices for the quantities listed in the file ({{tiers}} systems), including MOQ and lead time.\n\nPlease reply to this email and keep the reference code in the subject: {{ref}}\n\nThank you,',
   email_signature text,
+  default_tiers int[] not null default '{5,10,20,40,80}',
   created_at timestamptz not null default now()
 );
 
@@ -123,6 +124,7 @@ create table bom_items (
   uom text,
   mpn text,
   manufacturer text,
+  vendor_name text check (char_length(vendor_name) <= 120),   -- שם הספק מקובץ ה-BOM
   level int not null default 1,
   total_qty numeric not null default 1 check (total_qty >= 0),
   occurrences int not null default 1,
@@ -137,6 +139,7 @@ create table bom_items (
   unique (project_id, item)
 );
 create index bom_items_project_idx on bom_items (project_id, category_id);
+create index bom_items_vendor_idx on bom_items (project_id, vendor_name);
 
 create table rfqs (
   id uuid primary key default gen_random_uuid(),
@@ -293,3 +296,46 @@ create policy "own files insert" on storage.objects for insert
   with check (bucket_id in ('bom-files','supplier-responses') and (storage.foldername(name))[1] = auth.uid()::text);
 create policy "own files delete" on storage.objects for delete
   using (bucket_id in ('bom-files','supplier-responses') and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- ---------- הקשחת RLS (v0.5): כמו migrations/003 ----------
+drop policy if exists "own rows" on bom_items;
+create policy "own rows" on bom_items for all
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid()
+    and exists (select 1 from projects p where p.id = bom_items.project_id and p.user_id = auth.uid())
+    and (category_id is null or exists (select 1 from categories c where c.id = bom_items.category_id and c.user_id = auth.uid())));
+
+drop policy if exists "own rows" on rfqs;
+create policy "own rows" on rfqs for all
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid()
+    and exists (select 1 from projects p where p.id = rfqs.project_id and p.user_id = auth.uid())
+    and (supplier_id is null or exists (select 1 from suppliers s where s.id = rfqs.supplier_id and s.user_id = auth.uid()))
+    and (category_id is null or exists (select 1 from categories c where c.id = rfqs.category_id and c.user_id = auth.uid())));
+
+drop policy if exists "own rows" on rfq_items;
+create policy "own rows" on rfq_items for all
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid()
+    and exists (select 1 from rfqs r where r.id = rfq_items.rfq_id and r.project_id = rfq_items.project_id and r.user_id = auth.uid())
+    and exists (select 1 from bom_items b where b.id = rfq_items.bom_item_id and b.project_id = rfq_items.project_id and b.user_id = auth.uid()));
+
+drop policy if exists "own rows" on supplier_responses;
+create policy "own rows" on supplier_responses for all
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid()
+    and exists (select 1 from projects p where p.id = supplier_responses.project_id and p.user_id = auth.uid())
+    and (rfq_id is null or exists (select 1 from rfqs r where r.id = supplier_responses.rfq_id and r.project_id = supplier_responses.project_id and r.user_id = auth.uid())));
+
+drop policy if exists "own rows" on quotes;
+create policy "own rows" on quotes for all
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid()
+    and exists (select 1 from bom_items b where b.id = quotes.bom_item_id and b.project_id = quotes.project_id and b.user_id = auth.uid())
+    and (supplier_id is null or exists (select 1 from suppliers s where s.id = quotes.supplier_id and s.user_id = auth.uid()))
+    and (response_id is null or exists (select 1 from supplier_responses r where r.id = quotes.response_id and r.project_id = quotes.project_id and r.user_id = auth.uid())));
+
+
+-- הפונקציה שיוצרת קטגוריות ברירת מחדל נקראת רק ע"י משתמש מחובר
+revoke execute on function seed_defaults() from public, anon;
+grant execute on function seed_defaults() to authenticated;

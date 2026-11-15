@@ -237,7 +237,8 @@ function readRows(ws: ExcelJS.Worksheet, headerRow: number, cols: Cols, warnings
   const rows: RawRow[] = [];
   let noPn = 0;
 
-  for (let r = headerRow + 1; r <= ws.rowCount; r++) {
+  const lastRow = Math.min(ws.rowCount, 20000); // הגנה מקבצים ענקיים
+  for (let r = headerRow + 1; r <= lastRow; r++) {
     const row = ws.getRow(r);
     const item = txt(row, 'item').replace(/\s+/g, ' ').trim();
 

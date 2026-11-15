@@ -7,10 +7,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect('/login');
 
+  // שתי השאילתות במקביל (קודם רצו אחת אחרי השנייה בכל מעבר בין דפים)
+  const [{ count }, { data: s }] = await Promise.all([
+    supabase.from('categories').select('*', { count: 'exact', head: true }),
+    supabase.from('user_settings').select('display_name').maybeSingle(),
+  ]);
   // יוצר הגדרות וקטגוריות ברירת מחדל בכניסה הראשונה (פעולה אידמפוטנטית)
-  const { count } = await supabase.from('categories').select('*', { count: 'exact', head: true });
   if (!count) await supabase.rpc('seed_defaults');
-  const { data: s } = await supabase.from('user_settings').select('display_name').maybeSingle();
 
   return (
     <AppShell user={{ email: user.email ?? '', name: s?.display_name ?? '' }}>{children}</AppShell>
