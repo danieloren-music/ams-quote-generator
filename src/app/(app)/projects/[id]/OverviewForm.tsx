@@ -5,6 +5,7 @@ import { Trash2 } from 'lucide-react';
 import ConfirmDelete from '@/components/ConfirmDelete';
 import TierEditor, { cleanTiers } from '@/components/TierEditor';
 import { useAction } from '@/components/useAction';
+import { toast } from '@/lib/toast';
 import { STATUS_LABELS, type Customer, type Project } from '@/lib/types';
 import { deleteProject, updateProject } from '../actions';
 
@@ -46,9 +47,22 @@ export default function OverviewForm({ project, customers }: { project: Project;
           <TierEditor value={tiers} onChange={setTiers} />
           {tiersChanged && <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">שינוי מדרגות: שעות עבודה ועלויות נוספות למדרגה חדשה יועתקו מהמדרגה הקרובה (כדאי לעדכן בהצעת המחיר). מחירי ספקים שכבר נקלטו למדרגה אחרת יחושבו כ״הערכה״, ואפשר לבקש מהספקים מחיר מעודכן.</p>}
         </div>
-        <button className="btn" disabled={pending || !f.name.trim() || !tiersOk}
-          onClick={() => run(() => updateProject(project.id, { name: f.name, customer_id: f.customer_id || null, description: f.description || null, status: f.status, tiers: cleanTiers(tiers) }), { ok: 'נשמר' })}>
-          שמירת שינויים
+        <button className="btn" disabled={pending || !f.name.trim() || !tiersOk} aria-busy={pending}
+          onClick={() => {
+            const statusChanged = f.status !== project.status;
+            const statusMessages: Record<Project['status'], string> = {
+              active: 'הפרויקט הועבר לסטטוס בעבודה',
+              quoted: 'סטטוס הפרויקט עודכן: הצעה נשלחה',
+              won: 'הפרויקט נסגר בהצלחה',
+              lost: 'הפרויקט סומן כלא נסגר',
+              archived: 'הפרויקט הועבר לארכיון',
+            };
+            run(() => updateProject(project.id, { name: f.name, customer_id: f.customer_id || null, description: f.description || null, status: f.status, tiers: cleanTiers(tiers) }), {
+              ok: statusChanged ? undefined : 'פרטי הפרויקט נשמרו',
+              onDone: () => { if (statusChanged) toast(statusMessages[f.status], f.status); },
+            });
+          }}>
+          {pending ? 'שומר…' : 'שמירת שינויים'}
         </button>
       </section>
 

@@ -8,6 +8,7 @@ import Modal from '@/components/Modal';
 import { Badge, Empty } from '@/components/ui';
 import { useAction } from '@/components/useAction';
 import { cn, dateHe, num } from '@/lib/format';
+import { toast } from '@/lib/toast';
 import { openOutlookDraft, type OutlookDraft } from '@/lib/outlook';
 import { RFQ_STATUS_LABELS, type BomItem, type Category, type Rfq, type Supplier } from '@/lib/types';
 import { deleteRfq, markRfqSent, prepareDraftRfq, prepareRfqReminder, type RfqResult } from '../rfq-actions';

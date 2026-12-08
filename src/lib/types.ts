@@ -68,6 +68,14 @@ export const STATUS_LABELS: Record<Project['status'], string> = {
   archived: 'בארכיון',
 };
 
+export const STATUS_TONES: Record<Project['status'], 'brand' | 'blue' | 'green' | 'red' | 'gray'> = {
+  active: 'brand',
+  quoted: 'blue',
+  won: 'green',
+  lost: 'red',
+  archived: 'gray',
+};
+
 export interface BomItem {
   id: string;
   project_id: string;

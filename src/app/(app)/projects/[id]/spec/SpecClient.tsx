@@ -7,6 +7,7 @@ import Modal from '@/components/Modal';
 import { Badge, Empty } from '@/components/ui';
 import { useAction } from '@/components/useAction';
 import { toast } from '@/lib/toast';
+import { beginActivity } from '@/lib/activity';
 import { cn, dateHe, num } from '@/lib/format';
 import { SOURCING_LABELS, type BomItem, type Category, type Sourcing } from '@/lib/types';
 import { FIELD_LABELS, colLetter, type ImportSummary, type MappingInput, type MappingRequest } from '@/lib/bom-fields';
@@ -35,6 +36,7 @@ export default function SpecClient({ projectId, items, files, categories }: { pr
   const cat = (id: string | null) => categories.find((c) => c.id === id);
 
   async function upload(file: File, repl: boolean, mapping?: MappingInput) {
+    const finishActivity = beginActivity();
     setBusy(true);
     try {
       const fd = new FormData();
@@ -57,6 +59,7 @@ export default function SpecClient({ projectId, items, files, categories }: { pr
     } catch (e) {
       toast((e as Error).message, 'error');
     } finally {
+      finishActivity();
       setBusy(false);
       setReplace(false);
     }

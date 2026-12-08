@@ -1,8 +1,11 @@
 import { redirect } from 'next/navigation';
+import { cookies } from 'next/headers';
 import AppShell from '@/components/AppShell';
 import { createClient } from '@/lib/supabase/server';
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  const cookieStore = await cookies();
+  const initialTheme = cookieStore.get('ams-theme')?.value === 'dark' ? 'dark' : 'light';
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect('/login');
@@ -27,6 +30,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   }
 
   return (
-    <AppShell user={{ email: user.email ?? '', name: settings.data?.display_name ?? '' }}>{children}</AppShell>
+    <AppShell initialTheme={initialTheme} user={{ email: user.email ?? '', name: settings.data?.display_name ?? '' }}>{children}</AppShell>
   );
 }

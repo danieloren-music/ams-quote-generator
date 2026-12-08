@@ -10,6 +10,7 @@ import { saveCategory } from '@/app/(app)/suppliers/actions';
 import { downloadCsv } from '@/lib/csv';
 import { cn, num } from '@/lib/format';
 import { toast } from '@/lib/toast';
+import { beginActivity } from '@/lib/activity';
 import type { BomItem, Category } from '@/lib/types';
 import { resetAiCategories, setItemsCategory } from '../bom-actions';
 
@@ -36,6 +37,7 @@ export default function CategoriesClient({ projectId, items, categories }: { pro
     (!q || `${i.item} ${i.description ?? ''}`.toLowerCase().includes(q.toLowerCase())) && (!onlyReview || needsReview(i)));
 
   async function runAi() {
+    const finishActivity = beginActivity();
     setProgress({ done: 0, total: pendingAi });
     try {
       let remaining = pendingAi;
@@ -53,6 +55,7 @@ export default function CategoriesClient({ projectId, items, categories }: { pro
     } catch (e) {
       toast((e as Error).message, 'error');
     } finally {
+      finishActivity();
       setProgress(null);
       router.refresh();
     }

@@ -8,7 +8,7 @@ import TierEditor from '@/components/TierEditor';
 import { Badge, Empty, PageHeader } from '@/components/ui';
 import { useAction } from '@/components/useAction';
 import { dateHe } from '@/lib/format';
-import { STATUS_LABELS, type Customer, type Project } from '@/lib/types';
+import { STATUS_LABELS, STATUS_TONES, type Customer, type Project } from '@/lib/types';
 import { createProject } from './actions';
 
 export default function ProjectsClient({ projects, customers, defaultTiers }: { projects: (Project & { items: number })[]; customers: Pick<Customer, 'id' | 'name'>[]; defaultTiers: number[] }) {
@@ -49,7 +49,7 @@ export default function ProjectsClient({ projects, customers, defaultTiers }: { 
             <Link key={p.id} href={`/projects/${p.id}`} className="card block p-5 transition-shadow hover:shadow-md">
               <div className="flex items-start justify-between gap-2">
                 <h3 className="font-semibold">{p.name}</h3>
-                <Badge tone={p.status === 'active' ? 'brand' : 'gray'}>{STATUS_LABELS[p.status]}</Badge>
+                <Badge tone={STATUS_TONES[p.status]}>{STATUS_LABELS[p.status]}</Badge>
               </div>
               <p className="mt-1 text-sm text-brand">{p.customer || 'ללא לקוח'}</p>
               {p.description && <p className="mt-2 line-clamp-2 text-sm text-ink/60">{p.description}</p>}

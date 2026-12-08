@@ -3,7 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import { Badge, Empty, PageHeader, Stat } from '@/components/ui';
 import { createClient } from '@/lib/supabase/server';
 import { dateHe } from '@/lib/format';
-import { STATUS_LABELS, type Project } from '@/lib/types';
+import { STATUS_LABELS, STATUS_TONES, type Project } from '@/lib/types';
 import WelcomeBanner from '@/components/WelcomeBanner';
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ welcome?: string | string[] }> }) {
@@ -44,7 +44,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                 <li key={p.id}>
                   <Link href={`/projects/${p.id}`} className="flex items-center justify-between px-4 py-3 hover:bg-paper">
                     <div><p className="font-medium">{p.name}</p><p className="text-xs text-ink/50">{p.customer || '—'} · {dateHe(p.created_at)}</p></div>
-                    <Badge tone={p.status === 'active' ? 'brand' : 'gray'}>{STATUS_LABELS[p.status as Project['status']]}</Badge>
+                    <Badge tone={STATUS_TONES[p.status as Project['status']]}>{STATUS_LABELS[p.status as Project['status']]}</Badge>
                   </Link>
                 </li>
               ))}

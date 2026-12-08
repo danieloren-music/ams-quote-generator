@@ -7,6 +7,7 @@ import { Badge, Empty } from '@/components/ui';
 import { useAction } from '@/components/useAction';
 import { cn, dateHe } from '@/lib/format';
 import { toast } from '@/lib/toast';
+import { beginActivity } from '@/lib/activity';
 import type { Currency } from '@/lib/types';
 import { applyResponse, deleteResponse } from '../rfq-actions';
 
@@ -32,6 +33,7 @@ export default function ResponsesClient({ projectId, tiers, rfqs, itemMap, respo
     ({ responseId, rfqId, summary, lines: lines.map((l) => ({ ...l, include: !!l.bom_item_id && !l.no_quote && Object.keys(l.prices).length > 0 })) });
 
   async function parse() {
+    const finishActivity = beginActivity();
     setBusy(true);
     try {
       const fd = new FormData();
@@ -44,7 +46,7 @@ export default function ResponsesClient({ projectId, tiers, rfqs, itemMap, respo
       setReview(toReview(j.response_id, j.rfq_id, j.lines, j.summary));
       setFile(null); setText('');
       router.refresh();
-    } catch (e) { toast((e as Error).message, 'error'); } finally { setBusy(false); }
+    } catch (e) { toast((e as Error).message, 'error'); } finally { finishActivity(); setBusy(false); }
   }
 
   if (!rfqs.length) return <Empty title="אין עדיין בקשות מחיר" hint="שלחו בקשה לספקים בלשונית 'שליחה לספקים', ואז העלו כאן את התשובות" />;

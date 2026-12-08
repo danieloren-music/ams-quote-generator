@@ -7,6 +7,7 @@ import { Badge, Empty } from '@/components/ui';
 import { useAction } from '@/components/useAction';
 import type { SupplierLookup } from '@/lib/gemini';
 import { cn } from '@/lib/format';
+import { beginActivity } from '@/lib/activity';
 import { toast } from '@/lib/toast';
 import type { BomItem, Category, Supplier } from '@/lib/types';
 import { groupByVendor, vendorKey } from '@/lib/vendors';
@@ -58,6 +59,7 @@ export default function VendorMode({ projectId, projectName, tiers, items, suppl
 
   async function lookup(names: string[]) {
     if (!names.length) return;
+    const finishActivity = beginActivity();
     setProgress({ done: 0, total: names.length });
     const out: Row[] = [];
     try {
@@ -73,6 +75,7 @@ export default function VendorMode({ projectId, projectName, tiers, items, suppl
     } catch (e) {
       toast((e as Error).message, 'error');
     } finally {
+      finishActivity();
       setProgress(null);
       if (out.length) setReview(out);
     }

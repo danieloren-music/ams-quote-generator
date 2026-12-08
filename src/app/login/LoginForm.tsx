@@ -1,6 +1,7 @@
 'use client';
 
 import { useActionState } from 'react';
+import { LoaderCircle } from 'lucide-react';
 import { signIn } from './actions';
 
 export default function LoginForm({ expired }: { expired?: boolean }) {
@@ -35,7 +36,10 @@ export default function LoginForm({ expired }: { expired?: boolean }) {
             <input id="password" name="password" type="password" required autoComplete="current-password" className="input" dir="ltr" />
           </div>
           {state?.error && <p role="alert" className="text-sm text-red-600">{state.error}</p>}
-          <button className="btn w-full" disabled={pending}>{pending ? 'מתחבר…' : 'כניסה'}</button>
+          <button className="btn w-full" disabled={pending} aria-busy={pending}>
+            {pending && <LoaderCircle size={16} className="animate-spin" />}
+            {pending ? 'מתחבר…' : 'כניסה'}
+          </button>
         </form>
       </section>
     </main>

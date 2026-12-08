@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import ProjectTabs from '@/components/ProjectTabs';
 import { Badge } from '@/components/ui';
 import { createClient } from '@/lib/supabase/server';
-import { STATUS_LABELS, type Project } from '@/lib/types';
+import { STATUS_LABELS, STATUS_TONES, type Project } from '@/lib/types';
 
 export default async function ProjectLayout({ children, params }: { children: React.ReactNode; params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -17,7 +17,7 @@ export default async function ProjectLayout({ children, params }: { children: Re
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-bold">{p.name}</h1>
         {p.customer && <Badge tone="brand">{p.customer}</Badge>}
-        <Badge>{STATUS_LABELS[p.status as Project['status']]}</Badge>
+        <Badge tone={STATUS_TONES[p.status as Project['status']]}>{STATUS_LABELS[p.status as Project['status']]}</Badge>
       </div>
       <ProjectTabs projectId={id} />
       <div className="pt-6">{children}</div>
