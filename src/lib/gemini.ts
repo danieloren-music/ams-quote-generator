@@ -37,6 +37,17 @@ async function callGemini(key: string, model: string, body: unknown) {
   }
 }
 
+async function callGeminiWithRetry(key: string, model: string, body: unknown): Promise<Response> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await callGemini(key, model, body);
+    if (res.status < 500 || attempt === 2) return res;
+    const retryAfter = Number(res.headers.get('retry-after')) * 1000;
+    const delay = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 5000) : 700 * (attempt + 1);
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+  throw new Error('Gemini retry loop ended unexpectedly');
+}
+
 /** מודלי Gemini 3 "חושבים" כברירת מחדל, וזה איטי מאוד לסיווג פשוט. מצמצמים את החשיבה. */
 function thinkingFor(model: string): Record<string, unknown> {
   return /^gemini-2\./.test(model) ? { thinkingBudget: 0 } : { thinkingLevel: 'low' };
@@ -61,21 +72,21 @@ async function generate(o: { system: string; parts: GeminiPart[]; schema?: unkno
     },
   });
   let thinking = true;
-  let res = await callGemini(key, model, build(model, thinking));
+  let res = await callGeminiWithRetry(key, model, build(model, thinking));
   if (res.status === 404) {
     // המודל הוצא משימוש או שהשם שגוי: מחפשים אוטומטית מודל זמין
     const alt = await discoverModel(key);
     if (alt && alt !== model) {
       console.warn('gemini model not found, switching', model, '->', alt);
       model = alt;
-      res = await callGemini(key, model, build(model, thinking));
+      res = await callGeminiWithRetry(key, model, build(model, thinking));
       if (res.ok) discovered = alt;
     }
   }
   if (res.status === 400 && thinking) {
     // ייתכן שהמודל לא תומך בהגדרת החשיבה. מנסים שוב בלעדיה
     thinking = false;
-    res = await callGemini(key, model, build(model, thinking));
+    res = await callGeminiWithRetry(key, model, build(model, thinking));
   }
   if (!res.ok) {
     const text = await res.text().catch(() => '');
