@@ -31,6 +31,18 @@ function autoNotes(i: ParsedItem): string | null {
 }
 const MAX = 4 * 1024 * 1024; // מגבלת הגוף של Vercel היא ~4.5MB
 
+function databaseWriteError(context: string, error: { code?: string; message: string }, fallback: string): never {
+  console.error(context, error.code, error.message);
+  const code = error.code ?? 'unknown';
+  if (code === '42703' || code === 'PGRST204') {
+    throw new UserError(`סכמת מסד הנתונים אינה מעודכנת. הריצו את migrations העדכניים ב-Supabase [${code}]`);
+  }
+  if (code === '42501') {
+    throw new UserError(`אין הרשאת כתיבה ב-Supabase (RLS). בדקו את policies וה-migrations [${code}]`);
+  }
+  throw new UserError(`${fallback} [${code}]`);
+}
+
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const supabase = await createClient();
@@ -79,9 +91,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const { data: bf, error: bfErr } = await supabase.from('bom_files')
       .insert({ project_id: id, file_name: safeName, storage_path: path, size_bytes: file.size }).select('id').single();
     if (bfErr || !bf) {
-      console.error('bom file record insert', bfErr?.code, bfErr?.message);
       const { error: removeError } = await supabase.storage.from('bom-files').remove([path]);
       if (removeError) console.error('bom storage cleanup', removeError.message);
+      if (bfErr) databaseWriteError('bom file record insert', bfErr, 'שמירת רשומת הקובץ נכשלה');
       throw new UserError('שמירת רשומת הקובץ נכשלה');
     }
 
@@ -123,7 +135,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       });
       for (let k = 0; k < replacement.length; k += 200) {
         const { error } = await supabase.from('bom_items').upsert(replacement.slice(k, k + 200), { onConflict: 'project_id,item' });
-        if (error) throw new UserError('שמירת הפריטים נכשלה');
+        if (error) databaseWriteError('bom replacement upsert', error, 'שמירת הפריטים נכשלה');
       }
       const { error: quotesError } = await supabase.from('quotes').delete().eq('project_id', id);
       if (quotesError) {
@@ -139,8 +151,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       for (let k = 0; k < removeIds.length; k += 100) {
         const { error } = await supabase.from('bom_items').delete().eq('project_id', id).in('id', removeIds.slice(k, k + 100));
         if (error) {
-          console.error('bom replace cleanup', error.code, error.message);
-          throw new UserError('הפריטים החדשים נשמרו, אך ניקוי הפריטים שהוסרו נכשל');
+          databaseWriteError('bom replace cleanup', error, 'הפריטים החדשים נשמרו, אך ניקוי הפריטים שהוסרו נכשל');
         }
       }
     } else {
@@ -148,11 +159,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         const { error } = await supabase.from('bom_items').insert(fresh.slice(k, k + 200).map(({ row, parsed }) => ({
           ...row, notes: autoNotes(parsed), sourcing: parsed.is_assembly ? 'not_required' : 'rfq',
         })));
-        if (error) throw new UserError('שמירת הפריטים נכשלה');
+        if (error) databaseWriteError('bom items insert', error, 'שמירת הפריטים נכשלה');
       }
       for (let k = 0; k < known.length; k += 200) {
         const { error } = await supabase.from('bom_items').upsert(known.slice(k, k + 200), { onConflict: 'project_id,item' });
-        if (error) throw new UserError('עדכון הפריטים נכשל');
+        if (error) databaseWriteError('bom items upsert', error, 'עדכון הפריטים נכשל');
       }
     }
     const summary: ImportSummary = {
