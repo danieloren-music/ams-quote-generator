@@ -9,7 +9,7 @@ export default function LoginForm({ expired }: { expired?: boolean }) {
     <main className="login-fade grid min-h-screen lg:grid-cols-2">
       <section className="hidden flex-col justify-between bg-navy p-12 text-white lg:flex">
         <div className="flex items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand font-bold">A</div>
+          <img src="/ams-logo.jpg" alt="AMS" width="40" height="40" className="rounded-lg object-contain" />
           <span className="text-lg font-bold">AMS RFQ</span>
         </div>
         <div>

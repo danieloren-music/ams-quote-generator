@@ -1,10 +1,7 @@
 import { UserError } from './action';
 
-/* ---------- הגדרות Resend ----------
- * POC: בלי דומיין. שולחים מ-onboarding@resend.dev (המייל החינמי של Resend).
- * מגבלה של Resend במצב הזה: אפשר לשלוח רק לכתובת של בעל חשבון ה-Resend,
- * לכן במצב sandbox כל מייל מופנה ל-RESEND_TEST_TO (ובגוף המייל מצוין למי הוא נועד במקור).
- * בייצור: מאמתים דומיין, מגדירים RESEND_FROM עם הדומיין, וההפניה מתבטלת אוטומטית.
+/* ---------- Resend: בדיקת מייל אופציונלית מדף ההגדרות ----------
+ * בקשות מחיר לספקים נפתחות ב-Outlook ואינן משתמשות בשירות הזה.
  */
 const strip = (v?: string) => (v ?? '').trim().replace(/^["'`]+|["'`]+$/g, '').trim();
 const EMAIL_RE = /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/;
@@ -44,6 +41,14 @@ export const cleanHeader = (s: string) => s.replace(/[\r\n\u2028\u2029]+/g, ' ')
 
 export function fillTemplate(tpl: string, vars: Record<string, string>) {
   return tpl.replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? '');
+}
+
+export function cleanRfqBody(body: string) {
+  return body
+    .replace(/\r\n?/g, '\n')
+    .replace(/^[ \t]*(?:אנא השיבו למייל זה ושמרו על קוד הבקשה בנושא|Please reply to this email and keep the reference code in the subject)\s*:?[^\r\n]*$/gim, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 const REF_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

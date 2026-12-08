@@ -54,7 +54,7 @@ export default function ResponsesClient({ projectId, tiers, rfqs, itemMap, respo
       <section className="card space-y-4 p-5">
         <div>
           <h2 className="font-semibold">הוספת תשובת ספק</h2>
-          <p className="text-sm text-ink/60">העלו את המייל (EML), PDF, XLSX או CSV שהספק שלח, או הדביקו את הטקסט. ה-AI יפענח את המחירים ואתם תאשרו לפני שהם נכנסים להצעה.</p>
+          <p className="text-sm text-ink/60">אחרי שהספק משיב, העלו כאן את קובץ הצעת המחיר שקיבלתם (PDF, XLSX או CSV), או הדביקו את תוכן המייל. בחרו את בקשת ה-RFQ המתאימה; אם העליתם מייל EML, המערכת תנסה לזהות אותה לפי הקוד בנושא. ה-AI יחלץ מחירים, MOQ וזמן אספקה, ואתם תבדקו ותאשרו לפני עדכון ההצעה.</p>
         </div>
         <div
           onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
@@ -71,7 +71,7 @@ export default function ResponsesClient({ projectId, tiers, rfqs, itemMap, respo
         </div>
         <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-60 flex-1">
-            <label className="label" htmlFor="rfqsel">שייך לבקשה (אופציונלי, זיהוי אוטומטי לפי הקוד בנושא)</label>
+            <label className="label" htmlFor="rfqsel">בקשת מחיר (הקוד מתווסף אוטומטית לנושא; אפשר לבחור ידנית)</label>
             <select id="rfqsel" className="input" value={rfqId} onChange={(e) => setRfqId(e.target.value)}>
               <option value="">זיהוי אוטומטי</option>
               {rfqs.map((r) => <option key={r.id} value={r.id}>{r.supplier} · {r.ref_code}</option>)}

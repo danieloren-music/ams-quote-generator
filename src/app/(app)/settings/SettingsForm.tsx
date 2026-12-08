@@ -43,7 +43,7 @@ export default function SettingsForm({ init, email, mail, geminiOk }: { init: S;
         <section className="card space-y-4 p-5">
           <div>
             <h2 className="font-semibold">תבניות מייל לבקשת מחיר</h2>
-            <p className="mt-1 text-xs text-ink/60">משתנים זמינים: <code dir="ltr">{'{{supplier}} {{project}} {{category}} {{ref}} {{tiers}}'}</code>. הקוד {'{{ref}}'} מזהה את הבקשה כשהתשובה חוזרת.</p>
+            <p className="mt-1 text-xs text-ink/60">משתנים זמינים: <code dir="ltr">{'{{supplier}} {{project}} {{category}} {{ref}} {{tiers}}'}</code>. {'{{ref}}'} מתווסף אוטומטית לנושא כדי לזהות את התשובה; הספק לא צריך להקליד אותו.</p>
           </div>
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="space-y-3">
@@ -66,12 +66,14 @@ export default function SettingsForm({ init, email, mail, geminiOk }: { init: S;
       <aside className="card h-fit space-y-4 p-5">
         <h2 className="font-semibold">סטטוס חיבורים</h2>
         <Status ok={geminiOk} label="Gemini (AI)" hint={geminiOk ? 'מחובר' : 'חסר GEMINI_API_KEY במשתני הסביבה'} />
-        <Status ok={mail.ready} label="שליחת מייל (Resend)"
-          hint={mail.ready ? (mail.sandbox ? `מצב בדיקה (POC): כל המיילים מופנים אל ${mail.testTo}` : 'שליחה ישירה מתוך המערכת פעילה') : `${mail.problem}. השליחה מתוך המערכת מושבתת עד להגדרה; לא ייפתח לקוח מייל חיצוני`} />
+        <div className="text-sm">
+          <b>Resend (בדיקה אופציונלית)</b>
+          <p className="text-xs text-ink/60">{mail.ready ? (mail.sandbox ? `מיילי בדיקה יישלחו אל ${mail.testTo}` : 'מוגדר לשליחת מייל בדיקה') : 'לא מוגדר; בקשות מחיר עדיין נפתחות ב-Outlook כרגיל.'}</p>
+        </div>
         {mail.ready && (
           <div className="space-y-2 rounded-lg bg-paper p-3 text-xs text-ink/70">
             <p dir="ltr">From: {mail.from}</p>
-            <p dir="ltr">Reply-To: {mail.replyTo ?? '— (לא הוגדר! תשובות ספקים לא יגיעו אליכם)'}</p>
+            {!mail.sandbox && <p dir="ltr">Reply-To: {mail.replyTo ?? '—'}</p>}
             <button className="btn-ghost btn-sm" disabled={pending}
               onClick={() => run(() => sendTestEmail(), { refresh: false, onDone: (to) => toast(`מייל בדיקה נשלח אל ${to}`) })}><Send size={13} /> שליחת מייל בדיקה</button>
           </div>

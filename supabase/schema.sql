@@ -15,9 +15,9 @@ create table user_settings (
   display_name text,
   company text,
   email_subject_he text not null default 'בקשה להצעת מחיר – {{project}} – {{category}} [{{ref}}]',
-  email_body_he text not null default E'שלום {{supplier}},\n\nמצורף קובץ עם החלקים הנדרשים. אבקש לקבל עבורם הצעת מחיר.\nנבקש מחיר ליחידה עבור הכמויות המצוינות בקובץ ({{tiers}} מערכות), כולל MOQ וזמן אספקה.\n\nאנא השיבו למייל זה ושמרו על קוד הבקשה בנושא: {{ref}}\n\nתודה,',
+  email_body_he text not null default E'שלום {{supplier}},\n\nמצורף קובץ עם הפריטים הנדרשים. נודה לקבלת הצעת מחיר.\nנבקש מחיר ליחידה עבור הכמויות המצוינות בקובץ ({{tiers}} מערכות), כולל MOQ וזמן אספקה.\n\nאפשר להשיב להודעה זו עם הצעת המחיר.\n\nתודה,',
   email_subject_en text not null default 'Request for Quotation – {{project}} – {{category}} [{{ref}}]',
-  email_body_en text not null default E'Hello {{supplier}},\n\nPlease find attached the list of required parts. We kindly ask for your quotation.\nPlease quote unit prices for the quantities listed in the file ({{tiers}} systems), including MOQ and lead time.\n\nPlease reply to this email and keep the reference code in the subject: {{ref}}\n\nThank you,',
+  email_body_en text not null default E'Hello {{supplier}},\n\nPlease find attached the list of required parts. We kindly ask for your quotation.\nPlease quote unit prices for the quantities listed in the file ({{tiers}} systems), including MOQ and lead time.\n\nYou can reply to this email with your quotation.\n\nThank you,',
   email_signature text,
   default_tiers int[] not null default '{5,10,20,40,80}',
   created_at timestamptz not null default now()

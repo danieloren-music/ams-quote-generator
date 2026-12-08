@@ -8,19 +8,19 @@ import Modal from '@/components/Modal';
 import { Badge, Empty } from '@/components/ui';
 import { useAction } from '@/components/useAction';
 import { cn, dateHe, num } from '@/lib/format';
+import { openOutlookDraft, type OutlookDraft } from '@/lib/outlook';
 import { RFQ_STATUS_LABELS, type BomItem, type Category, type Rfq, type Supplier } from '@/lib/types';
-import { deleteRfq, sendDraftRfq, sendRfqReminder, type RfqResult } from '../rfq-actions';
-import { ComposeModal, ResultsModal, type MailInfo, type Tpl } from './RfqModals';
+import { deleteRfq, markRfqSent, prepareDraftRfq, prepareRfqReminder, type RfqResult } from '../rfq-actions';
+import { ComposeModal, ResultsModal, type Tpl } from './RfqModals';
 import VendorMode from './VendorMode';
 
 export type RfqRow = Pick<Rfq, 'id' | 'ref_code' | 'subject' | 'status' | 'sent_via' | 'sent_at' | 'replied_at' | 'created_at' | 'category_id' | 'to_emails'> & { supplier_name: string; item_count: number };
 const tone = { draft: 'gray', sent: 'amber', replied: 'green', closed: 'gray' } as const;
 
-export default function RfqClient({ projectId, projectName, tiers, items, categories, suppliers, rfqs, priced, mail, templates }: {
+export default function RfqClient({ projectId, projectName, tiers, items, categories, suppliers, rfqs, priced, templates }: {
   projectId: string; projectName: string; tiers: number[]; items: BomItem[]; categories: Category[]; suppliers: Supplier[]; rfqs: RfqRow[]; priced: string[];
-  mail: MailInfo; templates: { he: Tpl; en: Tpl };
+  templates: { he: Tpl; en: Tpl };
 }) {
-  const canSend = mail.ready;
   const { run, pending } = useAction();
   const pricedSet = useMemo(() => new Set(priced), [priced]);
   const rfqItems = useMemo(() => items.filter((i) => i.sourcing === 'rfq'), [items]);
@@ -35,6 +35,7 @@ export default function RfqClient({ projectId, projectName, tiers, items, catego
   const [results, setResults] = useState<RfqResult[] | null>(null);
   const [delRfq, setDelRfq] = useState<RfqRow | null>(null);
   const [remindRfq, setRemindRfq] = useState<RfqRow | null>(null);
+  const [openedDraft, setOpenedDraft] = useState<OutlookDraft | null>(null);
   const [mode, setMode] = useState<'category' | 'vendor'>('category');
   const hasVendors = useMemo(() => rfqItems.some((i) => i.vendor_name), [rfqItems]);
 
@@ -50,16 +51,6 @@ export default function RfqClient({ projectId, projectName, tiers, items, catego
 
   return (
     <div className="space-y-8">
-      {!canSend && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          שליחה מתוך המערכת אינה מוגדרת ({mail.problem}). כפתורי השליחה יופעלו לאחר הגדרת Resend; המערכת לא תפתח תוכנת מייל חיצונית.
-        </div>
-      )}
-      {canSend && mail.sandbox && (
-        <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
-          מצב בדיקה (POC): כל המיילים נשלחים אל <b dir="ltr">{mail.testTo}</b> ולא אל הספקים. כך אפשר לנסות את כל התהליך בלי לשלוח בטעות לספק אמיתי.
-        </div>
-      )}
       <div className="flex w-fit overflow-hidden rounded-lg border border-line text-sm">
         <button className={cn('px-4 py-2', mode === 'category' ? 'bg-brand text-white' : 'bg-white hover:bg-paper')} onClick={() => setMode('category')}>לפי קטגוריה</button>
         <button className={cn('px-4 py-2', mode === 'vendor' ? 'bg-brand text-white' : 'bg-white hover:bg-paper')} onClick={() => setMode('vendor')}>לפי ספק מהקובץ{hasVendors ? '' : ' (אין בקובץ)'}</button>
@@ -67,7 +58,7 @@ export default function RfqClient({ projectId, projectName, tiers, items, catego
       {uncategorized > 0 && <p className="text-sm text-amber-700">{uncategorized} פריטים עדיין ללא קטגוריה ולכן לא מופיעים כאן. <Link className="underline" href={`/projects/${projectId}/categories`}>לסיווג</Link></p>}
 
       {mode === 'vendor' ? (
-        <VendorMode projectId={projectId} projectName={projectName} tiers={tiers} items={rfqItems} categories={categories} suppliers={suppliers} priced={pricedSet} mail={mail} templates={templates} onResults={setResults} />
+        <VendorMode projectId={projectId} projectName={projectName} tiers={tiers} items={rfqItems} categories={categories} suppliers={suppliers} priced={pricedSet} templates={templates} onResults={setResults} />
       ) : (
       <div className="grid gap-6 lg:grid-cols-[16rem_1fr]">
         <aside className="card h-fit p-2">
@@ -93,8 +84,8 @@ export default function RfqClient({ projectId, projectName, tiers, items, catego
           <section className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-semibold">{category.name}</h2>
-              <button className="btn" disabled={!canSend || !selItems.size || !selSup.size} onClick={() => setCompose(true)}>
-                <Send size={16} /> {canSend ? 'שליחה מתוך המערכת' : 'שליחה לא מוגדרת'} ({selSup.size} ספקים · {selItems.size} פריטים)
+              <button className="btn" disabled={!selItems.size || !selSup.size} onClick={() => setCompose(true)}>
+                <Send size={16} /> הכנה ב-Outlook ({selSup.size} ספקים · {selItems.size} פריטים)
               </button>
             </div>
 
@@ -164,14 +155,19 @@ export default function RfqClient({ projectId, projectName, tiers, items, catego
                       <td className="td text-xs text-ink/60">{dateHe(r.sent_at ?? r.created_at)}</td>
                       <td className="td whitespace-nowrap">
                         <a className="icon-btn" href={`/api/rfqs/${r.id}/attachment`} title="הורדת הקובץ שנשלח" aria-label="הורדת קובץ"><Download size={15} /></a>
-                        {r.status === 'draft' && mail.ready && (
-                          <button className="icon-btn" title="שליחת הטיוטה מתוך המערכת" aria-label="שליחת טיוטה" disabled={pending}
-                            onClick={() => run(() => sendDraftRfq(projectId, r.id), {
-                              refresh: true, onDone: (sandbox) => toast(sandbox ? 'נשלח לכתובת הבדיקה, לא לספק' : 'בקשת המחיר נשלחה לספק'),
+                        {r.status === 'draft' && (
+                          <button className="icon-btn" title="פתיחת טיוטה ב-Outlook" aria-label="פתיחת טיוטה ב-Outlook" disabled={pending}
+                            onClick={() => run(() => prepareDraftRfq(projectId, r.id), {
+                              refresh: false, onDone: (draft) => {
+                                if (!draft) return;
+                                openOutlookDraft(draft);
+                                setOpenedDraft(draft);
+                                toast('Outlook נפתח וקובץ Excel ירד. צרפו אותו ושלחו את ההודעה.');
+                              },
                             })}><Send size={15} /></button>
                         )}
                         {r.status === 'sent' && (
-                          <button className="icon-btn" title="שליחת תזכורת מתוך המערכת" aria-label="תזכורת" disabled={!mail.ready || pending}
+                          <button className="icon-btn" title="פתיחת תזכורת ב-Outlook" aria-label="תזכורת" disabled={pending}
                             onClick={() => setRemindRfq(r)}><Bell size={15} /></button>
                         )}
                         <button className="icon-btn hover:text-red-600" aria-label="מחיקה" onClick={() => setDelRfq(r)}><Trash2 size={15} /></button>
@@ -186,22 +182,33 @@ export default function RfqClient({ projectId, projectName, tiers, items, catego
       </section>
 
       {compose && category && (
-        <ComposeModal projectId={projectId} projectName={projectName} tiers={tiers} category={category} mail={mail} templates={templates}
+        <ComposeModal projectId={projectId} projectName={projectName} tiers={tiers} category={category} templates={templates}
           suppliers={catSups.filter((s) => selSup.has(s.id))} assignments={catSups.filter((s) => selSup.has(s.id)).map((s) => ({ supplier_id: s.id, item_ids: [...selItems] }))}
           onClose={() => setCompose(false)} onResults={(r) => { setCompose(false); setResults(r); }} />
       )}
-      {results && <ResultsModal results={results} projectId={projectId} mail={mail} onClose={() => setResults(null)} />}
+      {results && <ResultsModal results={results} projectId={projectId} onClose={() => setResults(null)} />}
       {remindRfq && (
         <Modal open onClose={() => setRemindRfq(null)} title={`שליחת תזכורת ${remindRfq.ref_code}`} size="sm"
           footer={<><button className="btn-ghost" onClick={() => setRemindRfq(null)}>ביטול</button>
-            <button className="btn" disabled={pending || !mail.ready} onClick={() => run(() => sendRfqReminder(projectId, remindRfq.id), {
-              refresh: false, onDone: (sandbox) => {
-                toast(sandbox ? 'התזכורת נשלחה לכתובת הבדיקה, לא לספק' : 'התזכורת נשלחה לספק');
+            <button className="btn" disabled={pending} onClick={() => run(() => prepareRfqReminder(projectId, remindRfq.id), {
+              refresh: false, onDone: (draft) => {
+                if (!draft) return;
+                openOutlookDraft(draft);
                 setRemindRfq(null);
+                toast('Outlook נפתח וקובץ Excel ירד. צרפו אותו ושלחו את התזכורת.');
               },
-            })}>שליחה מתוך המערכת</button></>}>
-          <p className="text-sm">תישלח תזכורת לכתובות הבאות, יחד עם קובץ ה-Excel המקורי:</p>
+            })}>פתיחה ב-Outlook</button></>}>
+          <p className="text-sm">התזכורת תיפתח ב-Outlook והקובץ ירד למחשב. יש לצרף אותו ולשלוח.</p>
           <p className="mt-2 break-all text-sm" dir="ltr">{remindRfq.to_emails.join(', ')}</p>
+        </Modal>
+      )}
+      {openedDraft && (
+        <Modal open onClose={() => setOpenedDraft(null)} title="עדכון סטטוס בקשת המחיר" size="sm"
+          footer={<><button className="btn-ghost" onClick={() => setOpenedDraft(null)}>עדיין לא שלחתי</button>
+            <button className="btn" disabled={pending} onClick={() => run(() => markRfqSent(projectId, openedDraft.rfq_id), {
+              refresh: true, ok: 'הבקשה סומנה כנשלחה', onDone: () => setOpenedDraft(null),
+            })}>שלחתי — סמן כנשלח</button></>}>
+          <p className="text-sm">Outlook נפתח וקובץ ה-Excel ירד. אחרי שצירפתם אותו ולחצתם Send, סמנו כאן כדי לעדכן את היסטוריית הבקשות.</p>
         </Modal>
       )}
       <ConfirmDelete open={!!delRfq} onClose={() => setDelRfq(null)} busy={pending} phrase={delRfq?.ref_code ?? ''} title="מחיקת בקשת מחיר"

@@ -1,10 +1,9 @@
 import { createClient } from '@/lib/supabase/server';
-import { emailStatus } from '@/lib/email';
+import { cleanRfqBody } from '@/lib/email';
 import { fetchAllItems } from '@/lib/fetch-all';
 import type { BomItem, Category, Supplier } from '@/lib/types';
 import RfqClient, { type RfqRow } from './RfqClient';
 
-// שליחת מיילים + בניית קבצי Excel לכמה ספקים יכולה לקחת יותר מ-10 שניות (ברירת המחדל ב-Vercel Hobby)
 export const maxDuration = 60;
 
 export default async function RfqPage({ params }: { params: Promise<{ id: string }> }) {
@@ -30,7 +29,7 @@ export default async function RfqPage({ params }: { params: Promise<{ id: string
   });
   return (
     <RfqClient projectId={id} projectName={project?.name ?? ''} tiers={project?.tiers ?? []} items={items} categories={(cats ?? []) as Category[]} suppliers={suppliers}
-      rfqs={rows} priced={(sel ?? []).map((s) => s.bom_item_id)} mail={emailStatus()}
-      templates={{ he: { subject: settings?.email_subject_he ?? '', body: settings?.email_body_he ?? '' }, en: { subject: settings?.email_subject_en ?? '', body: settings?.email_body_en ?? '' } }} />
+      rfqs={rows} priced={(sel ?? []).map((s) => s.bom_item_id)}
+      templates={{ he: { subject: settings?.email_subject_he ?? '', body: cleanRfqBody(settings?.email_body_he ?? '') }, en: { subject: settings?.email_subject_en ?? '', body: cleanRfqBody(settings?.email_body_en ?? '') } }} />
   );
 }
