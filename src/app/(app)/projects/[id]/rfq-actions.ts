@@ -133,7 +133,14 @@ export async function applyResponse(projectId: string, responseId: string, lines
     const ls = z.array(line).min(1, 'לא נבחרו שורות').max(2000).parse(lines);
     const resp = must(await supabase.from('supplier_responses').select('id,rfq_id,status').eq('id', responseId).eq('project_id', projectId).single());
     if (resp.status === 'applied') throw new UserError('התשובה כבר הוחלה');
-    const rfq = resp.rfq_id ? must(await supabase.from('rfqs').select('supplier_id').eq('id', resp.rfq_id).single()) : null;
+    const rfq = resp.rfq_id ? must(await supabase.from('rfqs').select('supplier_id').eq('id', resp.rfq_id).eq('project_id', projectId).single()) : null;
+    if (resp.rfq_id) {
+      const links = must(await supabase.from('rfq_items').select('bom_item_id').eq('rfq_id', resp.rfq_id).eq('project_id', projectId)) ?? [];
+      const allowedItems = new Set(links.map((x: { bom_item_id: string }) => x.bom_item_id));
+      if (ls.some((l) => !allowedItems.has(l.bom_item_id))) {
+        throw new UserError('ניתן להחיל הצעות מחיר רק על פריטים הכלולים בבקשת המחיר');
+      }
+    }
 
     const itemIds = [...new Set(ls.map((l) => l.bom_item_id))];
     const taken = new Set<string>();

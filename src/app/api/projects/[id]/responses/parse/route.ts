@@ -24,7 +24,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: 'נדרשת התחברות' }, { status: 401 });
-  const { data: project } = await supabase.from('projects').select('id,tiers').eq('id', id).single();
+  const { data: project, error: projectError } = await supabase.from('projects').select('id,tiers').eq('id', id).single();
+  if (projectError && projectError.code !== 'PGRST116') {
+    console.error('response project lookup', projectError.code, projectError.message);
+    return NextResponse.json({ error: 'לא ניתן לטעון את הפרויקט' }, { status: 500 });
+  }
   if (!project) return NextResponse.json({ error: 'פרויקט לא נמצא' }, { status: 404 });
 
   try {
@@ -72,13 +76,29 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (!rfqId) {
       const refs = [...new Set(plain.match(REF_REGEX) ?? [])];
       if (refs.length) {
-        const { data: r } = await supabase.from('rfqs').select('id').eq('project_id', id).in('ref_code', refs).limit(1);
+        const { data: r, error } = await supabase.from('rfqs').select('id').eq('project_id', id).in('ref_code', refs).limit(1);
+        if (error) {
+          console.error('response reference lookup', error.code, error.message);
+          return NextResponse.json({ error: 'לא ניתן לזהות את בקשת המחיר' }, { status: 500 });
+        }
         if (r?.length) rfqId = r[0].id;
       }
     }
     if (!rfqId) return NextResponse.json({ error: 'לא זוהה קוד בקשה (RFQ-XXXXXX). בחרו ידנית לאיזו בקשה התשובה שייכת.', needsRfq: true }, { status: 422 });
 
-    const { data: rfqItems } = await supabase.from('rfq_items').select('bom_items(id,item,description,total_qty)').eq('rfq_id', rfqId).eq('project_id', id);
+    const { data: matchingRfq, error: rfqError } = await supabase.from('rfqs')
+      .select('id').eq('id', rfqId).eq('project_id', id).maybeSingle();
+    if (rfqError) {
+      console.error('response rfq lookup', rfqError.code, rfqError.message);
+      throw new UserError('לא ניתן לבדוק את בקשת המחיר שנבחרה');
+    }
+    if (!matchingRfq) throw new UserError('בקשת המחיר אינה שייכת לפרויקט הזה');
+
+    const { data: rfqItems, error: itemsError } = await supabase.from('rfq_items').select('bom_items(id,item,description,total_qty)').eq('rfq_id', rfqId).eq('project_id', id);
+    if (itemsError) {
+      console.error('response RFQ items', itemsError.code, itemsError.message);
+      throw new UserError('לא ניתן לטעון את פריטי בקשת המחיר');
+    }
     const items = (rfqItems ?? []).map((x) => (x as unknown as { bom_items: { id: string; item: string; description: string | null; total_qty: number } }).bom_items);
     if (!items.length) throw new UserError('לבקשה אין פריטים');
 
@@ -108,13 +128,23 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (upload) {
       storage_path = `${user.id}/${id}/${crypto.randomUUID()}.${upload.ext.replace(/[^a-z0-9]/g, '')}`;
       const up = await supabase.storage.from('supplier-responses').upload(storage_path, upload.buf, { upsert: false });
-      if (up.error) storage_path = null;
+      if (up.error) {
+        console.error('response storage upload', up.error.message);
+        throw new UserError('שמירת קובץ התשובה נכשלה. בדקו את הרשאות האחסון ב-Supabase');
+      }
     }
     const { data: row, error } = await supabase.from('supplier_responses').insert({
       project_id: id, rfq_id: rfqId, source: upload ? 'upload' : 'paste', file_name: fileName, storage_path,
       parsed: lines, summary: parsed.summary ?? null, status: 'parsed',
     }).select('id').single();
-    if (error || !row) throw new UserError('שמירת התשובה נכשלה');
+    if (error || !row) {
+      console.error('response insert', error?.code, error?.message);
+      if (storage_path) {
+        const { error: removeError } = await supabase.storage.from('supplier-responses').remove([storage_path]);
+        if (removeError) console.error('response storage cleanup', removeError.message);
+      }
+      throw new UserError('שמירת התשובה נכשלה');
+    }
     return NextResponse.json({ ok: true, response_id: row.id, rfq_id: rfqId, lines, summary: parsed.summary ?? null });
   } catch (e) {
     if (e instanceof UserError) return NextResponse.json({ error: e.message }, { status: 400 });

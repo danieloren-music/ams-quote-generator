@@ -36,7 +36,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: 'נדרשת התחברות' }, { status: 401 });
-  const { data: project } = await supabase.from('projects').select('id').eq('id', id).single();
+  const { data: project, error: projectError } = await supabase.from('projects').select('id').eq('id', id).single();
+  if (projectError && projectError.code !== 'PGRST116') {
+    console.error('bom project lookup', projectError.code, projectError.message);
+    return NextResponse.json({ error: 'לא ניתן לטעון את הפרויקט' }, { status: 500 });
+  }
   if (!project) return NextResponse.json({ error: 'פרויקט לא נמצא' }, { status: 404 });
 
   try {
@@ -51,27 +55,38 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
     if (!(file instanceof File)) throw new UserError('לא נשלח קובץ');
     if (file.size > MAX) throw new UserError('הקובץ גדול מדי (עד 4MB)');
-    if (!/\.xlsx$/i.test(file.name)) throw new UserError('יש להעלות קובץ Excel בפורמט .xlsx');
+    const ext = (file.name.split('.').pop() ?? '').toLowerCase();
+    if (ext === 'xls') throw new UserError('קובצי Excel ישנים בפורמט .xls אינם נתמכים. שמרו אותם כ-.xlsx או ייצאו כ-CSV');
+    if (ext !== 'xlsx' && ext !== 'csv') throw new UserError('יש להעלות קובץ Excel בפורמט .xlsx או קובץ .csv');
     const buf = Buffer.from(await file.arrayBuffer());
-    if (buf.subarray(0, 2).toString('latin1') !== 'PK') throw new UserError('הקובץ אינו קובץ xlsx תקין');
+    if (ext === 'xlsx' && buf.subarray(0, 2).toString('latin1') !== 'PK') throw new UserError('הקובץ אינו קובץ xlsx תקין');
+    if (ext === 'csv' && buf.includes(0)) throw new UserError('הקובץ אינו CSV תקין');
 
-    const result = await parseBom(buf, { sheet, mapping });
+    const result = await parseBom(buf, { sheet, mapping, format: ext });
     const { items, rows } = result;
 
     // שמירת הקובץ המקורי ב-Storage (נתיב שמתחיל ב-user_id, מוגן ב-RLS)
     const safeName = file.name.replace(/[^\w.\-א-ת ]/g, '_').slice(0, 120);
-    const path = `${user.id}/${id}/${crypto.randomUUID()}.xlsx`;
+    const path = `${user.id}/${id}/${crypto.randomUUID()}.${ext}`;
     const up = await supabase.storage.from('bom-files').upload(path, buf, {
-      contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', upsert: false,
+      contentType: ext === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv',
+      upsert: false,
     });
-    if (up.error) throw new UserError('שמירת הקובץ נכשלה');
+    if (up.error) {
+      console.error('bom storage upload', up.error.message);
+      throw new UserError('שמירת הקובץ נכשלה. בדקו את הרשאות האחסון ב-Supabase');
+    }
     const { data: bf, error: bfErr } = await supabase.from('bom_files')
       .insert({ project_id: id, file_name: safeName, storage_path: path, size_bytes: file.size }).select('id').single();
-    if (bfErr || !bf) throw new UserError('שמירת רשומת הקובץ נכשלה');
+    if (bfErr || !bf) {
+      console.error('bom file record insert', bfErr?.code, bfErr?.message);
+      const { error: removeError } = await supabase.storage.from('bom-files').remove([path]);
+      if (removeError) console.error('bom storage cleanup', removeError.message);
+      throw new UserError('שמירת רשומת הקובץ נכשלה');
+    }
 
-    if (replace) await supabase.from('bom_items').delete().eq('project_id', id);
-    const existing = replace ? [] : await fetchAllItems<{ item: string }>(supabase, id, 'item');
-    const have = new Set(existing.map((e) => e.item.toUpperCase()));
+    const existing = await fetchAllItems<{ id: string; item: string }>(supabase, id, 'id,item');
+    const existingByName = new Map(existing.map((e) => [e.item.toUpperCase(), e]));
 
     const base = (i: (typeof items)[number]) => ({
       project_id: id, bom_file_id: bf.id, row_index: i.row_index, item: i.item, revision: i.revision,
@@ -79,15 +94,66 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       total_qty: i.total_qty, occurrences: i.occurrences, is_assembly: i.is_assembly,
       vendor_name: i.vendor ? i.vendor.slice(0, 120) : null,
     });
-    const fresh = items.filter((i) => !have.has(i.item.toUpperCase())).map((i) => ({ ...base(i), notes: autoNotes(i), sourcing: i.is_assembly ? 'not_required' : 'rfq' }));
-    const known = items.filter((i) => have.has(i.item.toUpperCase())).map(base);
-    for (let k = 0; k < fresh.length; k += 200) {
-      const { error } = await supabase.from('bom_items').insert(fresh.slice(k, k + 200));
-      if (error) throw new UserError('שמירת הפריטים נכשלה');
+    const fresh: { row: ReturnType<typeof base>; parsed: (typeof items)[number] }[] = [];
+    const known: ReturnType<typeof base>[] = [];
+    const keepIds = new Set<string>();
+    for (const i of items) {
+      const previous = existingByName.get(i.item.toUpperCase());
+      const row = { ...base(i), ...(previous ? { item: previous.item } : {}) };
+      if (previous) {
+        known.push(row);
+        keepIds.add(previous.id);
+      } else {
+        fresh.push({ row, parsed: i });
+      }
     }
-    for (let k = 0; k < known.length; k += 200) {
-      const { error } = await supabase.from('bom_items').upsert(known.slice(k, k + 200), { onConflict: 'project_id,item' });
-      if (error) throw new UserError('עדכון הפריטים נכשל');
+
+    if (replace) {
+      const replacement = items.map((i) => {
+        return {
+          ...base(i),
+          item: existingByName.get(i.item.toUpperCase())?.item ?? i.item,
+          notes: autoNotes(i),
+          sourcing: i.is_assembly ? 'not_required' : 'rfq',
+          category_id: null,
+          category_source: 'none',
+          category_confidence: null,
+          internal_unit_cost: null,
+        };
+      });
+      for (let k = 0; k < replacement.length; k += 200) {
+        const { error } = await supabase.from('bom_items').upsert(replacement.slice(k, k + 200), { onConflict: 'project_id,item' });
+        if (error) throw new UserError('שמירת הפריטים נכשלה');
+      }
+      const { error: quotesError } = await supabase.from('quotes').delete().eq('project_id', id);
+      if (quotesError) {
+        console.error('bom replace quotes', quotesError.code, quotesError.message);
+        throw new UserError('הפריטים נשמרו, אך ניקוי הצעות המחיר הקודמות נכשל');
+      }
+      const { error: linksError } = await supabase.from('rfq_items').delete().eq('project_id', id);
+      if (linksError) {
+        console.error('bom replace rfq links', linksError.code, linksError.message);
+        throw new UserError('הפריטים נשמרו, אך ניקוי קישורי בקשות המחיר נכשל');
+      }
+      const removeIds = existing.filter((e) => !keepIds.has(e.id)).map((e) => e.id);
+      for (let k = 0; k < removeIds.length; k += 100) {
+        const { error } = await supabase.from('bom_items').delete().eq('project_id', id).in('id', removeIds.slice(k, k + 100));
+        if (error) {
+          console.error('bom replace cleanup', error.code, error.message);
+          throw new UserError('הפריטים החדשים נשמרו, אך ניקוי הפריטים שהוסרו נכשל');
+        }
+      }
+    } else {
+      for (let k = 0; k < fresh.length; k += 200) {
+        const { error } = await supabase.from('bom_items').insert(fresh.slice(k, k + 200).map(({ row, parsed }) => ({
+          ...row, notes: autoNotes(parsed), sourcing: parsed.is_assembly ? 'not_required' : 'rfq',
+        })));
+        if (error) throw new UserError('שמירת הפריטים נכשלה');
+      }
+      for (let k = 0; k < known.length; k += 200) {
+        const { error } = await supabase.from('bom_items').upsert(known.slice(k, k + 200), { onConflict: 'project_id,item' });
+        if (error) throw new UserError('עדכון הפריטים נכשל');
+      }
     }
     const summary: ImportSummary = {
       sheet: result.sheet, rows, added: fresh.length, updated: known.length,

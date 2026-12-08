@@ -19,7 +19,7 @@ export async function signIn(_: unknown, formData: FormData) {
   const now = String(Date.now());
   jar.set(SESSION_START, now, stampOptions);
   jar.set(SESSION_SEEN, now, stampOptions);
-  redirect('/');
+  redirect('/?welcome=1');
 }
 
 export async function signOut() {

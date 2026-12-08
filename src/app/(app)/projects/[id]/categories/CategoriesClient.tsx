@@ -48,6 +48,7 @@ export default function CategoriesClient({ projectId, items, categories }: { pro
         setProgress({ done: pendingAi - remaining, total: pendingAi });
         if (!j.processed) break;
       }
+      if (remaining > 0) throw new Error(`הסיווג לא הושלם. נותרו ${remaining} פריטים לסיווג; נסו שוב.`);
       toast('הסיווג הושלם. כדאי לעבור על פריטים שסומנו לבדיקה');
     } catch (e) {
       toast((e as Error).message, 'error');

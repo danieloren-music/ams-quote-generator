@@ -54,7 +54,7 @@ export default function ResponsesClient({ projectId, tiers, rfqs, itemMap, respo
       <section className="card space-y-4 p-5">
         <div>
           <h2 className="font-semibold">הוספת תשובת ספק</h2>
-          <p className="text-sm text-ink/60">העלו את המייל (EML), PDF או Excel שהספק שלח, או הדביקו את הטקסט. ה-AI יפענח את המחירים ואתם תאשרו לפני שהם נכנסים להצעה.</p>
+          <p className="text-sm text-ink/60">העלו את המייל (EML), PDF, XLSX או CSV שהספק שלח, או הדביקו את הטקסט. ה-AI יפענח את המחירים ואתם תאשרו לפני שהם נכנסים להצעה.</p>
         </div>
         <div
           onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
@@ -62,7 +62,7 @@ export default function ResponsesClient({ projectId, tiers, rfqs, itemMap, respo
           onClick={() => input.current?.click()} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && input.current?.click()}
           className={cn('flex cursor-pointer flex-col items-center rounded-xl border-2 border-dashed p-6 text-center', drag ? 'border-brand bg-brand-soft' : 'border-line hover:bg-paper')}>
           <UploadCloud size={28} className="text-brand" />
-          <p className="mt-2 text-sm font-medium">{file ? file.name : 'גררו לכאן קובץ .eml / .pdf / .xlsx או לחצו לבחירה'}</p>
+          <p className="mt-2 text-sm font-medium">{file ? file.name : 'גררו לכאן קובץ .eml / .pdf / .xlsx / .csv או לחצו לבחירה'}</p>
           <input ref={input} type="file" accept=".eml,.pdf,.xlsx,.txt,.csv" hidden onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         </div>
         <div>

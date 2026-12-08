@@ -20,8 +20,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   try {
     const v = body.parse(await req.json().catch(() => null));
     // רק שמות שבאמת קיימים ב-BOM של הפרויקט (לא משתמשים ב-AI כשרת חיפוש כללי)
-    const { data: rows } = await supabase.from('bom_items').select('vendor_name,description,mpn')
+    const { data: rows, error } = await supabase.from('bom_items').select('vendor_name,description,mpn')
       .eq('project_id', id).in('vendor_name', v.vendors).limit(2000);
+    if (error) {
+      console.error('supplier lookup BOM query', error.code, error.message);
+      throw new UserError('לא ניתן לטעון את שמות הספקים מהפרויקט');
+    }
     if (!rows?.length) throw new UserError('הספקים לא נמצאו בפרויקט');
     const hints = new Map<string, string[]>();
     for (const r of rows as { vendor_name: string; description: string | null; mpn: string | null }[]) {

@@ -4,6 +4,11 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'AMS RFQ',
   description: 'ניהול רכש והצעות מחיר',
+  icons: {
+    icon: [{ url: '/ams-logo.jpg', type: 'image/jpeg' }],
+    shortcut: ['/ams-logo.jpg'],
+    apple: [{ url: '/ams-logo.jpg', type: 'image/jpeg' }],
+  },
   robots: { index: false, follow: false },
 };
 

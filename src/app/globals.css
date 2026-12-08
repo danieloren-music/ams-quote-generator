@@ -23,6 +23,12 @@ body { @apply bg-paper text-ink antialiased; }
   to { opacity: 1; transform: translateY(0); }
 }
 .login-fade { animation: ams-login-fade 650ms ease-out both; }
+@keyframes ams-page-fade {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.page-fade-in { animation: ams-page-fade 320ms ease-out both; }
+.welcome-fade { animation: ams-page-fade 420ms ease-out both; }
 @media (prefers-reduced-motion: reduce) {
-  .login-fade { animation: none; }
+  .login-fade, .page-fade-in, .welcome-fade { animation: none; }
 }

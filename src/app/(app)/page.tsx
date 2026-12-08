@@ -4,15 +4,18 @@ import { Badge, Empty, PageHeader, Stat } from '@/components/ui';
 import { createClient } from '@/lib/supabase/server';
 import { dateHe } from '@/lib/format';
 import { STATUS_LABELS, type Project } from '@/lib/types';
+import WelcomeBanner from '@/components/WelcomeBanner';
 
-export default async function Dashboard() {
+export default async function Dashboard({ searchParams }: { searchParams: Promise<{ welcome?: string | string[] }> }) {
   const supabase = await createClient();
-  const [{ data: projects }, { count: openRfqs }, { data: pendingItems }, { data: selectedQuotes }, { data: recentRfqs }] = await Promise.all([
+  const [{ data: { user } }, params] = await Promise.all([supabase.auth.getUser(), searchParams]);
+  const [{ data: projects }, { count: openRfqs }, { data: pendingItems }, { data: selectedQuotes }, { data: recentRfqs }, { data: settings }] = await Promise.all([
     supabase.from('projects').select('id,name,customer,status,created_at').order('created_at', { ascending: false }),
     supabase.from('rfqs').select('*', { count: 'exact', head: true }).eq('status', 'sent'),
     supabase.from('bom_items').select('id').eq('sourcing', 'rfq'),
     supabase.from('quotes').select('bom_item_id').eq('selected', true),
     supabase.from('rfqs').select('id,project_id,ref_code,status,sent_at,projects(name),suppliers(name)').eq('status', 'sent').order('sent_at', { ascending: true }).limit(6),
+    supabase.from('user_settings').select('display_name').maybeSingle(),
   ]);
   const priced = new Set((selectedQuotes ?? []).map((q) => q.bom_item_id));
   const awaiting = (pendingItems ?? []).filter((i) => !priced.has(i.id)).length;
@@ -20,6 +23,9 @@ export default async function Dashboard() {
 
   return (
     <>
+      {(params.welcome === '1' || (Array.isArray(params.welcome) && params.welcome.includes('1'))) && (
+        <WelcomeBanner name={settings?.display_name?.trim() || user?.email?.split('@')[0] || 'משתמש'} />
+      )}
       <PageHeader title="לוח בקרה" subtitle="מבט מהיר על מה שממתין לטיפול" actions={<Link href="/projects" className="btn">לכל הפרויקטים</Link>} />
       <div className="grid gap-4 sm:grid-cols-3">
         <Stat label="פרויקטים פעילים" value={active.length} hint={`${projects?.length ?? 0} בסך הכל`} />

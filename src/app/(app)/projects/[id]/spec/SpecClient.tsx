@@ -89,8 +89,8 @@ export default function SpecClient({ projectId, items, files, categories }: { pr
           className={cn('flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-10 text-center transition-colors', drag ? 'border-brand bg-brand-soft' : 'border-line hover:bg-paper')}>
           <UploadCloud size={36} className="text-brand" />
           <p className="mt-3 font-medium">{busy ? 'מעבד את הקובץ…' : 'גררו לכאן קובץ BOM (Excel) או לחצו לבחירה'}</p>
-          <p className="mt-1 text-xs text-ink/50">.xlsx עד 4MB · הקובץ נשמר בענן, והעמודות (מק"ט, כמות, רמה…) מזוהות אוטומטית</p>
-          <input ref={input} type="file" accept=".xlsx" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
+          <p className="mt-1 text-xs text-ink/50">.xlsx או .csv עד 4MB · קובצי .xls ישנים יש לשמור מחדש · הקובץ נשמר בענן והעמודות מזוהות אוטומטית</p>
+          <input ref={input} type="file" accept=".xlsx,.csv,.xls" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
         </div>
         <label className="mt-3 flex flex-wrap items-center gap-2 text-sm text-ink/70">
           גיליונות בקובץ:

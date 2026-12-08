@@ -14,11 +14,19 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: 'נדרשת התחברות' }, { status: 401 });
   try {
-    const { data: cats } = await supabase.from('categories').select('id,name').order('sort');
+    const { data: cats, error: catsError } = await supabase.from('categories').select('id,name').order('sort');
+    if (catsError) {
+      console.error('categorize categories', catsError.code, catsError.message);
+      throw new UserError('לא ניתן לטעון קטגוריות');
+    }
     if (!cats?.length) throw new UserError('אין קטגוריות. הוסיפו קטגוריות בעמוד הספקים');
-    const { data: items } = await supabase.from('bom_items')
+    const { data: items, error: itemsError } = await supabase.from('bom_items')
       .select('id,item,description,mpn,manufacturer')
       .eq('project_id', id).is('category_id', null).eq('category_source', 'none').order('row_index').limit(CHUNK * PARALLEL);
+    if (itemsError) {
+      console.error('categorize items', itemsError.code, itemsError.message);
+      throw new UserError('לא ניתן לטעון את פריטי ה-BOM לסיווג');
+    }
 
     let processed = 0;
     if (items?.length) {
@@ -48,12 +56,26 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
       processed = settled.reduce((n, r, i) => n + (r.status === 'fulfilled' ? chunks[i].length : 0), 0);
 
       // קטגוריות שלא דורשות RFQ
-      const { data: noRfq } = await supabase.from('categories').select('id').eq('requires_rfq', false);
-      if (noRfq?.length) await supabase.from('bom_items').update({ sourcing: 'not_required' })
-        .eq('project_id', id).eq('sourcing', 'rfq').eq('category_source', 'ai').in('category_id', noRfq.map((c) => c.id));
+      const { data: noRfq, error: noRfqError } = await supabase.from('categories').select('id').eq('requires_rfq', false);
+      if (noRfqError) {
+        console.error('categorize non-RFQ categories', noRfqError.code, noRfqError.message);
+        throw new UserError('לא ניתן לטעון הגדרות קטגוריה');
+      }
+      if (noRfq?.length) {
+        const { error } = await supabase.from('bom_items').update({ sourcing: 'not_required' })
+          .eq('project_id', id).eq('sourcing', 'rfq').eq('category_source', 'ai').in('category_id', noRfq.map((c) => c.id));
+        if (error) {
+          console.error('categorize non-RFQ update', error.code, error.message);
+          throw new UserError('עדכון מקור האספקה נכשל');
+        }
+      }
     }
-    const { count } = await supabase.from('bom_items').select('*', { count: 'exact', head: true })
+    const { count, error: countError } = await supabase.from('bom_items').select('*', { count: 'exact', head: true })
       .eq('project_id', id).is('category_id', null).eq('category_source', 'none');
+    if (countError) {
+      console.error('categorize remaining count', countError.code, countError.message);
+      throw new UserError('לא ניתן לבדוק כמה פריטים נותרו לסיווג');
+    }
     return NextResponse.json({ ok: true, processed, remaining: count ?? 0 });
   } catch (e) {
     if (e instanceof UserError) return NextResponse.json({ error: e.message }, { status: 400 });

@@ -8,14 +8,25 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (!user) redirect('/login');
 
   // שתי השאילתות במקביל (קודם רצו אחת אחרי השנייה בכל מעבר בין דפים)
-  const [{ count }, { data: s }] = await Promise.all([
+  const [categories, settings] = await Promise.all([
     supabase.from('categories').select('*', { count: 'exact', head: true }),
     supabase.from('user_settings').select('display_name').maybeSingle(),
   ]);
+  if (categories.error || settings.error) {
+    const error = categories.error ?? settings.error;
+    console.error('load user defaults', error.code, error.message);
+    throw new Error('Could not load user settings and categories.');
+  }
   // יוצר הגדרות וקטגוריות ברירת מחדל בכניסה הראשונה (פעולה אידמפוטנטית)
-  if (!count) await supabase.rpc('seed_defaults');
+  if (!categories.count) {
+    const { error } = await supabase.rpc('seed_defaults');
+    if (error) {
+      console.error('seed defaults', error.code, error.message);
+      throw new Error('Could not initialize default user settings and categories.');
+    }
+  }
 
   return (
-    <AppShell user={{ email: user.email ?? '', name: s?.display_name ?? '' }}>{children}</AppShell>
+    <AppShell user={{ email: user.email ?? '', name: settings.data?.display_name ?? '' }}>{children}</AppShell>
   );
 }

@@ -44,12 +44,12 @@ export function lineFor(
   if (!quote) return none;
   const hit = priceForTier(quote.prices, tier);
   if (!hit) return none;
+  const orderQty = Math.max(qty, quote.moq ?? 0);
   let total: number;
   if (quote.pack_size && quote.pack_size > 0) {
-    // מחיר לאריזה: מעגלים מספר אריזות כלפי מעלה (כמו שנעשה היום ידנית ב-McMaster)
-    total = Math.ceil(qty / quote.pack_size) * hit.price;
+    total = Math.ceil(orderQty / quote.pack_size) * hit.price;
   } else {
-    total = hit.price * qty;
+    total = hit.price * orderQty;
   }
   total = toUsd(total, quote.currency, p);
   return { total, perSystem: total / tier, state: hit.exact ? 'ok' : 'estimated' };

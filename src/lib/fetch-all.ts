@@ -9,7 +9,10 @@ export async function fetchAllItems<T>(supabase: SupabaseClient, projectId: stri
   for (let from = 0; from < 50_000; from += 1000) {
     const { data, error } = await supabase.from('bom_items').select(columns)
       .eq('project_id', projectId).order('row_index').order('id').range(from, from + 999);
-    if (error) { console.error('fetchAllItems', error.code, error.message); break; }
+    if (error) {
+      console.error('fetchAllItems', error.code, error.message);
+      throw new Error('Failed to load the complete BOM item list.');
+    }
     out.push(...((data ?? []) as unknown as T[]));
     if (!data || data.length < 1000) break;
   }

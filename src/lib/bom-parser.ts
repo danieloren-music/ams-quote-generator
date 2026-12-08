@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { Readable } from 'node:stream';
 import { UserError } from './action';
 import { cellText } from './excel';
 import type { Cols, Field, MappingInput, MappingRequest } from './bom-fields';
@@ -363,13 +364,14 @@ function mappingRequest(sheets: ExcelJS.Worksheet[], reason: string): MappingReq
  */
 export async function parseBom(
   buf: Buffer,
-  opts: { sheet?: string; mapping?: MappingInput } = {},
+  opts: { sheet?: string; mapping?: MappingInput; format?: 'xlsx' | 'csv' } = {},
 ): Promise<ParseResult> {
   const wb = new ExcelJS.Workbook();
   try {
-    await wb.xlsx.load(buf as unknown as ArrayBuffer);
+    if (opts.format === 'csv') await wb.csv.read(Readable.from([buf]));
+    else await wb.xlsx.load(buf as unknown as ArrayBuffer);
   } catch {
-    throw new UserError('לא ניתן לקרוא את הקובץ. ודאו שזה קובץ Excel (.xlsx) תקין');
+    throw new UserError('לא ניתן לקרוא את הקובץ. ודאו שזה קובץ Excel (.xlsx) או CSV תקין');
   }
   const all = wb.worksheets.filter((w) => w.rowCount > 0);
   const visible = all.filter((w) => w.state === 'visible' || !w.state);

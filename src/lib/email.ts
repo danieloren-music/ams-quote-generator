@@ -19,9 +19,10 @@ export function emailConfig() {
   const sandbox = addrOf(from).toLowerCase().endsWith('@resend.dev');
   return {
     key, from, sandbox,
-    replyTo: reply && EMAIL_RE.test(addrOf(reply)) ? reply : undefined,
+    replyTo: reply && EMAIL_RE.test(addrOf(reply)) && !/[\r\n]/.test(reply) ? reply : undefined,
+    replyConfigured: !reply || (EMAIL_RE.test(addrOf(reply)) && !/[\r\n]/.test(reply)),
     testTo: EMAIL_RE.test(testTo) ? testTo : '',
-    fromValid: EMAIL_RE.test(addrOf(from)),
+    fromValid: EMAIL_RE.test(addrOf(from)) && !/[\r\n]/.test(from),
   };
 }
 
@@ -32,6 +33,7 @@ export function emailStatus() {
   if (!c.key) problem = 'חסר RESEND_API_KEY';
   else if (!c.fromValid) problem = 'הערך של RESEND_FROM אינו תקין. הפורמט: AMS RFQ <onboarding@resend.dev>';
   else if (c.sandbox && !c.testTo) problem = 'חסר RESEND_TEST_TO: הכתובת איתה נרשמתם ל-Resend (במצב בדיקה Resend שולח רק אליה)';
+  else if (!c.replyConfigured) problem = 'הערך של RESEND_REPLY_TO אינו כתובת מייל תקינה';
   return { ready: !problem, problem, sandbox: c.sandbox, from: c.from, replyTo: c.replyTo ?? null, testTo: c.testTo || null };
 }
 export const resendConfigured = () => emailStatus().ready;

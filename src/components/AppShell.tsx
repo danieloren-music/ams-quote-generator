@@ -71,7 +71,7 @@ export default function AppShell({ user, children }: { user: { email: string; na
         </div>
       )}
       <main className="min-w-0 flex-1 px-4 py-6 sm:px-8 sm:py-8">
-        <div className="mx-auto max-w-7xl">{children}</div>
+        <div key={path} className="page-fade-in mx-auto max-w-7xl">{children}</div>
       </main>
       <Toaster />
     </div>
