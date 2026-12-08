@@ -47,6 +47,7 @@ export async function deleteItems(projectId: string, ids: string[]) {
   return action(async ({ supabase }) => {
     id.parse(projectId);
     z.array(id).min(1).max(MAX_IDS).parse(ids);
+    await eachChunk(ids, (c) => supabase.from('bom_occurrences').delete().eq('project_id', projectId).in('bom_item_id', c));
     await eachChunk(ids, (c) => supabase.from('bom_items').delete().eq('project_id', projectId).in('id', c));
   });
 }

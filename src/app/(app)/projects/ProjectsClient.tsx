@@ -11,15 +11,15 @@ import { dateHe } from '@/lib/format';
 import { STATUS_LABELS, STATUS_TONES, type Customer, type Project } from '@/lib/types';
 import { createProject } from './actions';
 
-export default function ProjectsClient({ projects, customers, defaultTiers }: { projects: (Project & { items: number })[]; customers: Pick<Customer, 'id' | 'name'>[]; defaultTiers: number[] }) {
+export default function ProjectsClient({ projects, customers, defaultTiers, initialCreateOpen = false }: { projects: (Project & { items: number })[]; customers: Pick<Customer, 'id' | 'name'>[]; defaultTiers: number[]; initialCreateOpen?: boolean }) {
   const [tiers, setTiers] = useState<number[]>(defaultTiers);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initialCreateOpen);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('all');
   const [custFilter, setCustFilter] = useState('all');
   const [f, setF] = useState({ name: '', customer_id: '', description: '' });
   const [newCust, setNewCust] = useState<string | null>(null);
-  const { run, pending } = useAction();
+  const { run, pending, router } = useAction();
   const list = projects.filter((p) => (status === 'all' || p.status === status) && (custFilter === 'all' || p.customer_id === custFilter) && (!q || (p.name + (p.customer ?? '')).toLowerCase().includes(q.toLowerCase())));
 
   return (
@@ -61,7 +61,9 @@ export default function ProjectsClient({ projects, customers, defaultTiers }: { 
 
       <Modal open={open} onClose={() => setOpen(false)} title="פרויקט חדש"
         footer={<><button className="btn-ghost" onClick={() => setOpen(false)}>ביטול</button>
-          <button className="btn" disabled={pending || !f.name.trim()} onClick={() => run(() => createProject({ name: f.name, customer_id: newCust?.trim() ? null : (f.customer_id || null), customer_name: newCust?.trim() || null, description: f.description || null, tiers }), { ok: 'הפרויקט נוצר' })}>יצירה</button></>}>
+          <button className="btn" disabled={pending || !f.name.trim()} onClick={() => run(() => createProject({ name: f.name, customer_id: newCust?.trim() ? null : (f.customer_id || null), customer_name: newCust?.trim() || null, description: f.description || null, tiers }), {
+            ok: 'הפרויקט נוצר', refresh: false, onDone: (id) => { if (id) router.push(`/projects/${id}`); },
+          })}>יצירה</button></>}>
         <div className="space-y-4">
           <div><label className="label" htmlFor="pn">שם הפרויקט / מק"ט</label><input id="pn" className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus /></div>
           <div>

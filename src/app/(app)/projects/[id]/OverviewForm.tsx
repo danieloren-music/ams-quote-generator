@@ -67,7 +67,7 @@ export default function OverviewForm({ project, customers }: { project: Project;
       </section>
 
       <aside className="card h-fit space-y-3 p-5">
-        <h2 className="font-semibold text-red-700">אזור מסוכן</h2>
+        <h2 className="font-semibold text-red-700">מחיקת הפרויקט</h2>
         <p className="text-sm text-ink/60">מחיקת הפרויקט תמחק את כל ה-BOM, בקשות המחיר, התשובות וההצעות שלו.</p>
         <button className="btn-danger" onClick={() => setDel(true)}><Trash2 size={15} /> מחיקת פרויקט</button>
       </aside>

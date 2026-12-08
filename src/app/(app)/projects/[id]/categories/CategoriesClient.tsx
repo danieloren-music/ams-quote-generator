@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, Download, LayoutGrid, List, Plus, RefreshCw, Search, Sparkles } from 'lucide-react';
+import ExcelJS from 'exceljs';
+import { AlertTriangle, Download, FileSpreadsheet, LayoutGrid, List, Plus, RefreshCw, Search, Sparkles } from 'lucide-react';
 import Modal from '@/components/Modal';
 import { Badge, Empty } from '@/components/ui';
 import { useAction } from '@/components/useAction';
@@ -11,14 +12,14 @@ import { downloadCsv } from '@/lib/csv';
 import { cn, num } from '@/lib/format';
 import { toast } from '@/lib/toast';
 import { beginActivity } from '@/lib/activity';
-import type { BomItem, Category } from '@/lib/types';
+import type { BomItem, BomOccurrence, Category } from '@/lib/types';
 import { resetAiCategories, setItemsCategory } from '../bom-actions';
 
 const LOW = 0.7;
 
-export default function CategoriesClient({ projectId, items, categories }: { projectId: string; items: BomItem[]; categories: Category[] }) {
+export default function CategoriesClient({ projectId, items, occurrences, categories }: { projectId: string; items: BomItem[]; occurrences: BomOccurrence[]; categories: Category[] }) {
   const { run, pending, router } = useAction();
-  const [view, setView] = useState<'board' | 'list'>('list');
+  const [view, setView] = useState<'board' | 'list' | 'tree'>(occurrences.length ? 'tree' : 'list');
   const [limit, setLimit] = useState(200);
   const [q, setQ] = useState('');
   const [onlyReview, setOnlyReview] = useState(false);
@@ -29,12 +30,18 @@ export default function CategoriesClient({ projectId, items, categories }: { pro
   const [dragId, setDragId] = useState<string | null>(null);
 
   const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+  const itemMap = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
   const uncategorized = items.filter((i) => !i.category_id);
   const pendingAi = items.filter((i) => !i.category_id && i.category_source === 'none').length;
   const needsReview = (i: BomItem) => !i.category_id || (i.category_source === 'ai' && (i.category_confidence ?? 1) < LOW);
 
   const visible = items.filter((i) =>
     (!q || `${i.item} ${i.description ?? ''}`.toLowerCase().includes(q.toLowerCase())) && (!onlyReview || needsReview(i)));
+  const visibleOccurrences = occurrences.filter((row) => {
+    const linked = row.bom_item_id ? itemMap.get(row.bom_item_id) : undefined;
+    return (!q || `${row.item ?? ''} ${row.description ?? ''} ${row.mpn ?? ''} ${row.parent_item ?? ''}`.toLowerCase().includes(q.toLowerCase()))
+      && (!onlyReview || !linked || needsReview(linked));
+  });
 
   async function runAi() {
     const finishActivity = beginActivity();
@@ -63,14 +70,85 @@ export default function CategoriesClient({ projectId, items, categories }: { pro
 
   const assign = (ids: string[], categoryId: string | null) => run(() => setItemsCategory(projectId, ids, categoryId), { onDone: () => setSel(new Set()) });
 
-  const exportCsv = () => {
-    const cols = [{ id: null as string | null, name: 'ללא קטגוריה' }, ...categories.map((c) => ({ id: c.id, name: c.name }))]
-      .map((c) => ({ ...c, rows: items.filter((i) => (i.category_id ?? null) === c.id) })).filter((c) => c.rows.length);
-    const max = Math.max(0, ...cols.map((c) => c.rows.length));
-    const rows: unknown[][] = [cols.map((c) => c.name)];
-    for (let r = 0; r < max; r++) rows.push(cols.map((c) => (c.rows[r] ? `${c.rows[r].item} – ${c.rows[r].description ?? ''} (x${num(c.rows[r].total_qty)})` : '')));
-    downloadCsv('categories.csv', rows);
+  const exportRows = (): unknown[][] => {
+    const header = ['קטגוריה', 'סוג שורה', 'מק"ט', 'תיאור', 'Rev', 'Level', 'פריט אב', 'כמות בשורה', 'כמות מצטברת', 'יחידה', 'MPN', 'יצרן', 'ספק', 'מקור סיווג', 'ביטחון'];
+    const sourceRows = occurrences.length
+      ? occurrences.map((row) => {
+        const linked = row.bom_item_id ? itemMap.get(row.bom_item_id) : undefined;
+        const category = linked?.category_id ? catMap.get(linked.category_id) : undefined;
+        return [
+          category?.name ?? 'ללא קטגוריה', row.row_type === 'item' ? 'פריט' : row.row_type === 'alternate' ? 'חלופה' : 'ללא מק"ט',
+          row.item ?? row.mpn ?? '', row.description ?? '', linked?.revision ?? row.revision ?? '',
+          row.level ?? '', row.parent_item ?? '', row.quantity ?? '',
+          row.row_type === 'item' ? row.total_qty ?? linked?.total_qty ?? '' : '',
+          row.uom ?? linked?.uom ?? '', row.mpn ?? linked?.mpn ?? '', row.manufacturer ?? linked?.manufacturer ?? '',
+          row.vendor_name ?? linked?.vendor_name ?? '', linked?.category_source ?? 'none',
+          linked?.category_confidence == null ? '' : `${Math.round(linked.category_confidence * 100)}%`,
+        ];
+      })
+      : items.map((item) => {
+        const category = item.category_id ? catMap.get(item.category_id) : undefined;
+        return [
+          category?.name ?? 'ללא קטגוריה', 'פריט', item.item, item.description ?? '', item.revision ?? '',
+          item.level, '', '', item.total_qty, item.uom ?? '', item.mpn ?? '', item.manufacturer ?? '',
+          item.vendor_name ?? '', item.category_source, item.category_confidence == null ? '' : `${Math.round(item.category_confidence * 100)}%`,
+        ];
+      });
+    return [header, ...sourceRows];
   };
+
+  const exportCsv = () => downloadCsv('categories.csv', exportRows());
+
+  async function exportStyledExcel() {
+    try {
+      const workbook = new ExcelJS.Workbook();
+      workbook.creator = 'AMS RFQ';
+      const sheet = workbook.addWorksheet('חלוקת קטגוריות', {
+        views: [{ state: 'frozen', ySplit: 1, rightToLeft: true }],
+      });
+      const rows = exportRows();
+      sheet.addRows(rows);
+      sheet.columns = [
+        { width: 28 }, { width: 14 }, { width: 22 }, { width: 42 }, { width: 12 },
+        { width: 10 }, { width: 22 }, { width: 16 }, { width: 18 }, { width: 12 },
+        { width: 22 }, { width: 24 }, { width: 26 }, { width: 16 }, { width: 12 },
+      ];
+      sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: rows[0].length } };
+      sheet.getRow(1).height = 30;
+      sheet.getRow(1).eachCell((cell) => {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF102D44' } };
+        cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+        cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+      });
+      for (let index = 2; index <= sheet.rowCount; index++) {
+        const row = sheet.getRow(index);
+        const category = categories.find((entry) => entry.name === row.getCell(1).text);
+        const hex = category?.color.slice(1) ?? '64748B';
+        const [red, green, blue] = [0, 2, 4].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
+        const brightness = (red * 299 + green * 587 + blue * 114) / 1000;
+        row.height = 24;
+        row.eachCell((cell) => {
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: index % 2 ? 'FFF3F7FA' : 'FFFFFFFF' } };
+          cell.font = { color: { argb: 'FF23384D' }, size: 10 };
+          cell.alignment = { vertical: 'middle', wrapText: true };
+          cell.border = { bottom: { style: 'hair', color: { argb: 'FFDCE5EC' } } };
+        });
+        row.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${hex}` } };
+        row.getCell(1).font = { bold: true, color: { argb: brightness > 155 ? 'FF102D44' : 'FFFFFFFF' }, size: 10 };
+      }
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob([new Uint8Array(buffer)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'categories.xlsx';
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('category Excel export failed', error);
+      toast('ייצוא Excel נכשל. נסו שוב.', 'error');
+    }
+  }
 
   if (!items.length) return <Empty title="אין פריטים לסיווג" hint="העלו קודם BOM בלשונית 'מפרט טכני'"><Link href={`/projects/${projectId}/spec`} className="btn">למפרט הטכני</Link></Empty>;
 
@@ -94,12 +172,47 @@ export default function CategoriesClient({ projectId, items, categories }: { pro
         <div className="flex overflow-hidden rounded-lg border border-line">
           <button className={cn('flex items-center gap-1.5 px-3 py-2 text-sm', view === 'list' ? 'bg-brand text-white' : 'bg-white')} onClick={() => setView('list')} aria-label="תצוגת רשימה"><List size={16} /> רשימה</button>
           <button className={cn('flex items-center gap-1.5 px-3 py-2 text-sm', view === 'board' ? 'bg-brand text-white' : 'bg-white')} onClick={() => setView('board')} aria-label="תצוגת לוח (גרירה)"><LayoutGrid size={16} /> לוח</button>
+          {occurrences.length > 0 && <button className={cn('px-3 py-2 text-sm', view === 'tree' ? 'bg-brand text-white' : 'bg-white')} onClick={() => setView('tree')}>עץ מוצר</button>}
         </div>
         <button className="btn-ghost" onClick={() => setNewCat(true)}><Plus size={15} /> קטגוריה</button>
         <button className="btn-ghost" onClick={exportCsv}><Download size={15} /> CSV</button>
+        <button className="btn-ghost" onClick={() => void exportStyledExcel()}><FileSpreadsheet size={15} /> Excel מעוצב</button>
       </div>
 
-      {view === 'board' ? (
+      {view === 'tree' ? (
+        <div className="card overflow-x-auto">
+          <table className="w-full min-w-[1200px]">
+            <thead className="border-b border-line bg-paper/60"><tr>
+              {['מק"ט / חלופה', 'תיאור', 'Rev', 'רמה', 'פריט אב', 'כמות בשורה', 'כמות מצטברת', 'MPN / יצרן', 'קטגוריה', 'ביטחון'].map((h) => <th key={h} className="th">{h}</th>)}
+            </tr></thead>
+            <tbody className="divide-y divide-line">
+              {visibleOccurrences.slice(0, limit).map((row) => {
+                const linked = row.bom_item_id ? itemMap.get(row.bom_item_id) : undefined;
+                const category = linked?.category_id ? catMap.get(linked.category_id) : undefined;
+                return (
+                  <tr key={row.id} className={cn(row.row_type === 'alternate' && 'bg-paper/50', (linked ? needsReview(linked) : row.row_type === 'unmapped') && 'bg-amber-50/40')}>
+                    <td className="td font-medium" dir="ltr">
+                      <span style={{ display: 'inline-block', paddingInlineStart: `${Math.min(Math.max((row.level ?? 1) - 1, 0), 12) * 16}px` }}>
+                        {row.item ?? row.mpn ?? 'שורה ללא מק"ט'}
+                      </span>
+                    </td>
+                    <td className="td max-w-sm truncate" dir="ltr" title={row.description ?? ''}>{row.description ?? (row.row_type === 'alternate' ? 'חלופה למק"ט שמעליה' : '')}</td>
+                    <td className="td" dir="ltr">{row.revision ?? linked?.revision ?? '—'}</td>
+                    <td className="td">{row.level ?? '—'}</td>
+                    <td className="td" dir="ltr">{row.parent_item ?? '—'}</td>
+                    <td className="td">{row.quantity == null ? '—' : num(row.quantity)}</td>
+                    <td className="td">{row.total_qty == null ? '—' : num(row.total_qty)}</td>
+                    <td className="td text-xs" dir="ltr">{[row.mpn, row.manufacturer].filter(Boolean).join(' · ') || '—'}</td>
+                    <td className="td">{category ? <Badge color={category.color}>{category.name}</Badge> : '—'}</td>
+                    <td className="td">{linked?.category_confidence == null ? '—' : `${Math.round(linked.category_confidence * 100)}%`}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {visibleOccurrences.length > limit && <div className="border-t border-line p-3 text-center text-sm text-ink/60">מוצגים {limit} מתוך {visibleOccurrences.length}<button className="btn-ghost btn-sm ms-3" onClick={() => setLimit(limit + 300)}>הצג עוד</button><button className="btn-ghost btn-sm ms-2" onClick={() => setLimit(100000)}>הצג הכל</button></div>}
+        </div>
+      ) : view === 'board' ? (
         <>
           <label className="flex items-center gap-1.5 text-xs text-ink/60"><input type="checkbox" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} /> הצג גם קטגוריות ריקות (כדי לגרור אליהן)</label>
           <div className="flex gap-3 overflow-x-auto pb-3">
@@ -137,10 +250,10 @@ export default function CategoriesClient({ projectId, items, categories }: { pro
               <button className="btn-ghost btn-sm" onClick={() => setSel(new Set())}>ניקוי בחירה</button>
             </div>
           )}
-          <table className="w-full min-w-[760px]">
+          <table className="w-full min-w-[1400px]">
             <thead className="border-b border-line bg-paper/60"><tr>
               <th className="th w-8"><input type="checkbox" aria-label="בחר הכל" checked={visible.length > 0 && visible.every((i) => sel.has(i.id))} onChange={(e) => setSel(e.target.checked ? new Set(visible.map((i) => i.id)) : new Set())} /></th>
-              {['מק"ט', 'תיאור', 'כמות', 'קטגוריה', 'ביטחון'].map((h) => <th key={h} className="th">{h}</th>)}
+              {['מק"ט', 'תיאור', 'Rev', 'Level', 'MPN', 'יצרן', 'כמות', 'מופעים', 'קטגוריה', 'ביטחון'].map((h) => <th key={h} className="th">{h}</th>)}
             </tr></thead>
             <tbody className="divide-y divide-line">
               {visible.slice(0, limit).map((i) => (
@@ -148,7 +261,12 @@ export default function CategoriesClient({ projectId, items, categories }: { pro
                   <td className="td"><input type="checkbox" aria-label="בחירה" checked={sel.has(i.id)} onChange={(e) => { const n = new Set(sel); e.target.checked ? n.add(i.id) : n.delete(i.id); setSel(n); }} /></td>
                   <td className="td font-medium" dir="ltr">{i.item}</td>
                   <td className="td max-w-sm truncate" dir="ltr" title={i.description ?? ''}>{i.description}</td>
+                  <td className="td" dir="ltr">{i.revision ?? '—'}</td>
+                  <td className="td">{i.level}</td>
+                  <td className="td text-xs" dir="ltr">{i.mpn ?? '—'}</td>
+                  <td className="td text-xs" dir="ltr">{i.manufacturer ?? '—'}</td>
                   <td className="td">{num(i.total_qty)}</td>
+                  <td className="td">{i.occurrences}</td>
                   <td className="td">
                     <select className="input py-1" value={i.category_id ?? ''} aria-label="קטגוריה"
                       onChange={(e) => assign([i.id], e.target.value || null)}>

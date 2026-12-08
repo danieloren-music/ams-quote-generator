@@ -12,7 +12,7 @@ export const maxDuration = 30;
 const mappingSchema = z.object({
   sheet: z.string().min(1).max(100),
   headerRow: z.number().int().min(1).max(200),
-  cols: z.record(z.enum(['item', 'qty', 'level', 'desc', 'rev', 'uom', 'mpn', 'mfr', 'vendor', 'line']), z.number().int().min(1).max(200)),
+  cols: z.record(z.enum(['item', 'qty', 'level', 'desc', 'rev', 'uom', 'mpn', 'mfr', 'vendor', 'parent', 'parent_desc', 'line']), z.number().int().min(1).max(200)),
 });
 
 /** הערות אוטומטיות לפריט חדש: חלופות MPN שמופיעות בקובץ (שם הספק נשמר בעמודה נפרדת) */
@@ -34,7 +34,7 @@ const MAX = 4 * 1024 * 1024; // מגבלת הגוף של Vercel היא ~4.5MB
 function databaseWriteError(context: string, error: { code?: string; message: string }, fallback: string): never {
   console.error(context, error.code, error.message);
   const code = error.code ?? 'unknown';
-  if (code === '42703' || code === 'PGRST204') {
+  if (code === '42703' || code === 'PGRST204' || code === '42P01' || code === 'PGRST205') {
     throw new UserError(`סכמת מסד הנתונים אינה מעודכנת. הריצו את migrations העדכניים ב-Supabase [${code}]`);
   }
   if (code === '42501') {
@@ -166,8 +166,41 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         if (error) databaseWriteError('bom items upsert', error, 'עדכון הפריטים נכשל');
       }
     }
+    const savedItems = await fetchAllItems<{ id: string; item: string }>(supabase, id, 'id,item');
+    const itemIds = new Map(savedItems.map((item) => [item.item.toUpperCase(), item.id]));
+    const occurrenceRows = result.occurrences.map((occurrence) => ({
+      project_id: id,
+      bom_file_id: bf.id,
+      bom_item_id: itemIds.get((occurrence.item ?? occurrence.parent_item ?? '').toUpperCase()) ?? null,
+      source_row_index: occurrence.row_index,
+      parent_row_index: occurrence.parent_row_index,
+      parent_item: occurrence.parent_item,
+      parent_description: occurrence.parent_description,
+      item: occurrence.item,
+      row_type: occurrence.row_type,
+      revision: occurrence.revision,
+      description: occurrence.description,
+      uom: occurrence.uom,
+      mpn: occurrence.mpn,
+      manufacturer: occurrence.manufacturer,
+      vendor_name: occurrence.vendor ? occurrence.vendor.slice(0, 120) : null,
+      level: occurrence.level,
+      quantity: occurrence.quantity,
+      total_qty: occurrence.total_qty,
+      is_assembly: occurrence.is_assembly,
+    }));
+    for (let k = 0; k < occurrenceRows.length; k += 200) {
+      const { error } = await supabase.from('bom_occurrences')
+        .upsert(occurrenceRows.slice(k, k + 200), { onConflict: 'bom_file_id,source_row_index' });
+      if (error) databaseWriteError('bom occurrence upsert', error, 'שמירת שורות עץ המוצר נכשלה');
+    }
+    if (replace) {
+      const { error } = await supabase.from('bom_occurrences').delete().eq('project_id', id).neq('bom_file_id', bf.id);
+      if (error) databaseWriteError('bom occurrence replacement cleanup', error, 'ניקוי שורות ה-BOM הקודמות נכשל');
+    }
     const summary: ImportSummary = {
-      sheet: result.sheet, rows, added: fresh.length, updated: known.length,
+      sheet: result.sheet, rows, source_rows: result.sourceRows, unique_items: items.length,
+      added: fresh.length, updated: known.length,
       detected: result.detected.map((d) => ({ field: d.field, header: d.header, column: String(d.column) })),
       warnings: result.warnings, skippedSheets: result.skippedSheets,
     };

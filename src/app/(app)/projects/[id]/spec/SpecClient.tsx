@@ -9,14 +9,14 @@ import { useAction } from '@/components/useAction';
 import { toast } from '@/lib/toast';
 import { beginActivity } from '@/lib/activity';
 import { cn, dateHe, num } from '@/lib/format';
-import { SOURCING_LABELS, type BomItem, type Category, type Sourcing } from '@/lib/types';
+import { SOURCING_LABELS, type BomItem, type BomOccurrence, type Category, type Sourcing } from '@/lib/types';
 import { FIELD_LABELS, colLetter, type ImportSummary, type MappingInput, type MappingRequest } from '@/lib/bom-fields';
 import { deleteBomFile, deleteItems, getBomFileUrl, saveItem } from '../bom-actions';
 import MappingModal from './MappingModal';
 
 type F = { id: string; file_name: string; size_bytes: number | null; created_at: string };
 
-export default function SpecClient({ projectId, items, files, categories }: { projectId: string; items: BomItem[]; files: F[]; categories: Category[] }) {
+export default function SpecClient({ projectId, items, occurrences, files, categories }: { projectId: string; items: BomItem[]; occurrences: BomOccurrence[]; files: F[]; categories: Category[] }) {
   const { run, pending, router } = useAction();
   const [drag, setDrag] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -30,6 +30,7 @@ export default function SpecClient({ projectId, items, files, categories }: { pr
   const [delSel, setDelSel] = useState(false);
   const [limit, setLimit] = useState(150);
   const [sheetMode, setSheetMode] = useState<'auto' | 'all'>('auto');
+  const [bomView, setBomView] = useState<'tree' | 'items'>('tree');
   const [summary, setSummary] = useState<ImportSummary | null>(null);
   const [mapReq, setMapReq] = useState<{ req: MappingRequest; file: File; repl: boolean } | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -54,7 +55,7 @@ export default function SpecClient({ projectId, items, files, categories }: { pr
       setMapReq(null);
       setSel(new Set());
       setSummary(j as ImportSummary);
-      toast(`נקלטו ${j.added} פריטים חדשים${j.updated ? `, עודכנו ${j.updated}` : ''}`);
+      toast(`נשמרו ${j.source_rows} שורות מקור, כולל מופעים חוזרים${j.added ? ` · ${j.added} מק"טים חדשים` : ''}`);
       router.refresh();
     } catch (e) {
       toast((e as Error).message, 'error');
@@ -79,6 +80,8 @@ export default function SpecClient({ projectId, items, files, categories }: { pr
   const toggleAll = () => setSel(allFilteredSelected ? new Set() : new Set(list.map((i) => i.id)));
   const toggleOne = (id: string) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const hasVendors = useMemo(() => items.some((i) => i.vendor_name), [items]);
+  const itemsById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
+  const showTree = bomView === 'tree' && occurrences.length > 0;
 
   return (
     <div className="space-y-6">
@@ -127,13 +130,25 @@ export default function SpecClient({ projectId, items, files, categories }: { pr
 
       <section>
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <h2 className="me-auto font-semibold">פריטי ה-BOM <span className="text-sm font-normal text-ink/50">({items.length})</span></h2>
+          <h2 className="me-auto font-semibold">
+            {showTree ? 'עץ המוצר' : 'מק"טים מאוחדים'}
+            <span className="text-sm font-normal text-ink/50">({showTree ? occurrences.length : items.length})</span>
+          </h2>
+          {occurrences.length > 0 && (
+            <div className="flex overflow-hidden rounded-lg border border-line">
+              <button className={cn('px-3 py-2 text-sm', showTree ? 'bg-brand text-white' : 'bg-white')} onClick={() => setBomView('tree')}>עץ מוצר</button>
+              <button className={cn('px-3 py-2 text-sm', !showTree ? 'bg-brand text-white' : 'bg-white')} onClick={() => setBomView('items')}>מק"טים מאוחדים</button>
+            </div>
+          )}
           <div className="relative min-w-52">
             <Search size={16} className="absolute start-3 top-2.5 text-ink/40" />
             <input className="input ps-9" placeholder="חיפוש…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <button className="btn" onClick={() => setEdit({ total_qty: 1, sourcing: 'rfq' })}><Plus size={16} /> פריט חדש</button>
         </div>
+        {showTree ? (
+          <ProductTree occurrences={occurrences} itemsById={itemsById} />
+        ) : <>
         {sel.size > 0 && (
           <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-brand/30 bg-brand-soft px-3 py-2 text-sm">
             <b>{sel.size} פריטים נבחרו</b>
@@ -181,6 +196,7 @@ export default function SpecClient({ projectId, items, files, categories }: { pr
             )}
           </div>
         )}
+        </>}
       </section>
 
       {mapReq && (
@@ -204,13 +220,51 @@ export default function SpecClient({ projectId, items, files, categories }: { pr
   );
 }
 
+function ProductTree({ occurrences, itemsById }: { occurrences: BomOccurrence[]; itemsById: Map<string, BomItem> }) {
+  return (
+    <div className="card overflow-x-auto">
+      <table className="w-full min-w-[1050px]">
+        <thead className="border-b border-line bg-paper/60">
+          <tr>{['מק"ט / חלופה', 'תיאור', 'רמה', 'פריט אב', 'כמות בשורה', 'כמות מצטברת', 'יחידה', 'MPN / יצרן', 'ספק בקובץ'].map((h) => <th key={h} className="th">{h}</th>)}</tr>
+        </thead>
+        <tbody className="divide-y divide-line">
+          {occurrences.map((row) => {
+            const linked = row.bom_item_id ? itemsById.get(row.bom_item_id) : undefined;
+            const label = row.item ?? (row.row_type === 'alternate' ? row.mpn ?? 'חלופה ללא מק"ט' : 'שורה ללא מק"ט');
+            return (
+              <tr key={row.id} className={cn(row.row_type === 'alternate' && 'bg-paper/50 text-ink/70', row.row_type === 'unmapped' && 'bg-amber-50/50')}>
+                <td className="td font-medium" dir="ltr">
+                  <span style={{ display: 'inline-block', paddingInlineStart: `${Math.min(Math.max((row.level ?? 1) - 1, 0), 12) * 16}px` }}>
+                    {label}{linked?.is_assembly && <Badge tone="blue"> הרכבה</Badge>}
+                  </span>
+                </td>
+                <td className="td max-w-sm truncate" dir="ltr" title={row.description ?? row.parent_description ?? ''}>{row.description ?? (row.row_type === 'alternate' ? 'חלופה למק"ט שמעליה' : '')}</td>
+                <td className="td">{row.level ?? '—'}</td>
+                <td className="td" dir="ltr" title={row.parent_description ?? ''}>{row.parent_item ?? '—'}</td>
+                <td className="td">{row.quantity == null ? '—' : num(row.quantity)}</td>
+                <td className="td">{row.total_qty == null ? '—' : num(row.total_qty)}</td>
+                <td className="td">{row.uom ?? '—'}</td>
+                <td className="td text-xs" dir="ltr">{[row.mpn, row.manufacturer].filter(Boolean).join(' · ') || '—'}</td>
+                <td className="td text-xs">{row.vendor_name ?? '—'}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function ImportReport({ s, onClose }: { s: ImportSummary; onClose: () => void }) {
   return (
     <div className="mt-3 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-900">
       <div className="flex items-start gap-2">
         <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
         <div className="min-w-0 flex-1 space-y-1">
-          <p className="font-medium">נקלט מהגיליון "{s.sheet}": {s.rows} שורות, {s.added} פריטים חדשים{s.updated ? `, ${s.updated} עודכנו` : ''}</p>
+          <p className="font-medium">
+            נקלט מהגיליון "{s.sheet}": נשמרו {s.source_rows} שורות מקור ({s.rows} שורות פריטי BOM), עם {s.unique_items} מק"טים ייחודיים.
+            {s.added ? ` ${s.added} חדשים` : ''}{s.updated ? `, ${s.updated} עודכנו` : ''}
+          </p>
           <p className="text-xs text-green-800/80">
             עמודות שזוהו: {s.detected.map((d) => `${FIELD_LABELS[d.field]} ← ${d.header || colLetter(Number(d.column))}`).join(' · ')}
           </p>

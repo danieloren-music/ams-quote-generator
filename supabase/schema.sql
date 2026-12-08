@@ -15,9 +15,9 @@ create table user_settings (
   display_name text,
   company text,
   email_subject_he text not null default 'בקשה להצעת מחיר – {{project}} – {{category}} [{{ref}}]',
-  email_body_he text not null default E'שלום {{supplier}},\n\nמצורף קובץ עם הפריטים הנדרשים. נודה לקבלת הצעת מחיר.\nנבקש מחיר ליחידה עבור הכמויות המצוינות בקובץ ({{tiers}} מערכות), כולל MOQ וזמן אספקה.\n\nאפשר להשיב להודעה זו עם הצעת המחיר.\n\nתודה,',
+  email_body_he text not null default E'שלום {{supplier}},\n\nנשמח לקבל הצעת מחיר לפריטים המפורטים בקובץ המצורף עבור {{project}} – {{category}}.\n\nנא לכלול בהצעה:\n• מחיר יחידה לכל מדרגת כמות: {{tiers}} מערכות\n• כמות מינימום להזמנה (MOQ)\n• זמן אספקה משוער\n\nקוד הבקשה: {{ref}}\nאפשר להשיב למייל זה ולציין את קוד הבקשה בנושא.\n\nתודה רבה,',
   email_subject_en text not null default 'Request for Quotation – {{project}} – {{category}} [{{ref}}]',
-  email_body_en text not null default E'Hello {{supplier}},\n\nPlease find attached the list of required parts. We kindly ask for your quotation.\nPlease quote unit prices for the quantities listed in the file ({{tiers}} systems), including MOQ and lead time.\n\nYou can reply to this email with your quotation.\n\nThank you,',
+  email_body_en text not null default E'Hello {{supplier}},\n\nPlease provide a quotation for the items in the attached file for {{project}} – {{category}}.\n\nPlease include:\n• Unit prices for each quantity tier: {{tiers}} systems\n• Minimum order quantity (MOQ)\n• Estimated lead time\n\nRequest reference: {{ref}}\nYou can reply to this email and keep the reference in the subject.\n\nThank you,',
   email_signature text,
   default_tiers int[] not null default '{5,10,20,40,80}',
   created_at timestamptz not null default now()
@@ -141,6 +141,34 @@ create table bom_items (
 create index bom_items_project_idx on bom_items (project_id, category_id);
 create index bom_items_vendor_idx on bom_items (project_id, vendor_name);
 
+-- ---------- שורות מקור בעץ ה-BOM (כולל מק"טים חוזרים ושורות חלופיות) ----------
+create table bom_occurrences (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade default auth.uid(),
+  project_id uuid not null references projects(id) on delete cascade,
+  bom_file_id uuid not null references bom_files(id) on delete cascade,
+  bom_item_id uuid references bom_items(id) on delete set null,
+  source_row_index int not null,
+  parent_row_index int,
+  parent_item text,
+  parent_description text,
+  item text,
+  row_type text not null check (row_type in ('item','alternate','unmapped')),
+  revision text,
+  description text,
+  uom text,
+  mpn text,
+  manufacturer text,
+  vendor_name text,
+  level int,
+  quantity numeric check (quantity >= 0),
+  total_qty numeric check (total_qty >= 0),
+  is_assembly boolean not null default false,
+  created_at timestamptz not null default now(),
+  unique (bom_file_id, source_row_index)
+);
+create index bom_occurrences_project_idx on bom_occurrences (project_id, source_row_index);
+
 create table rfqs (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade default auth.uid(),
@@ -244,7 +272,7 @@ create policy "own supplier_contacts" on supplier_contacts for all
 do $$
 declare t text;
 begin
-  foreach t in array array['bom_files','bom_items','rfqs','rfq_items','supplier_responses','quotes','extra_costs'] loop
+  foreach t in array array['bom_files','bom_items','bom_occurrences','rfqs','rfq_items','supplier_responses','quotes','extra_costs'] loop
     execute format('alter table %I enable row level security', t);
     execute format($p$
       create policy "own rows" on %I for all
@@ -304,6 +332,14 @@ create policy "own rows" on bom_items for all
   with check (user_id = auth.uid()
     and exists (select 1 from projects p where p.id = bom_items.project_id and p.user_id = auth.uid())
     and (category_id is null or exists (select 1 from categories c where c.id = bom_items.category_id and c.user_id = auth.uid())));
+
+drop policy if exists "own rows" on bom_occurrences;
+create policy "own rows" on bom_occurrences for all
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid()
+    and exists (select 1 from projects p where p.id = bom_occurrences.project_id and p.user_id = auth.uid())
+    and exists (select 1 from bom_files f where f.id = bom_occurrences.bom_file_id and f.project_id = bom_occurrences.project_id and f.user_id = auth.uid())
+    and (bom_item_id is null or exists (select 1 from bom_items b where b.id = bom_occurrences.bom_item_id and b.project_id = bom_occurrences.project_id and b.user_id = auth.uid())));
 
 drop policy if exists "own rows" on rfqs;
 create policy "own rows" on rfqs for all

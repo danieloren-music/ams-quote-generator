@@ -98,6 +98,27 @@ export interface BomItem {
   notes: string | null;
 }
 
+export interface BomOccurrence {
+  id: string;
+  bom_item_id: string | null;
+  source_row_index: number;
+  parent_row_index: number | null;
+  parent_item: string | null;
+  parent_description: string | null;
+  item: string | null;
+  row_type: 'item' | 'alternate' | 'unmapped';
+  revision: string | null;
+  description: string | null;
+  uom: string | null;
+  mpn: string | null;
+  manufacturer: string | null;
+  vendor_name: string | null;
+  level: number | null;
+  quantity: number | null;
+  total_qty: number | null;
+  is_assembly: boolean;
+}
+
 export interface Quote {
   id: string;
   bom_item_id: string;

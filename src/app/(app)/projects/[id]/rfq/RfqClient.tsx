@@ -14,6 +14,7 @@ import { RFQ_STATUS_LABELS, type BomItem, type Category, type Rfq, type Supplier
 import { deleteRfq, markRfqSent, prepareDraftRfq, prepareRfqReminder, type RfqResult } from '../rfq-actions';
 import { ComposeModal, ResultsModal, type Tpl } from './RfqModals';
 import VendorMode from './VendorMode';
+import { SupplierModal } from '@/app/(app)/suppliers/SuppliersManager';
 
 export type RfqRow = Pick<Rfq, 'id' | 'ref_code' | 'subject' | 'status' | 'sent_via' | 'sent_at' | 'replied_at' | 'created_at' | 'category_id' | 'to_emails'> & { supplier_name: string; item_count: number };
 const tone = { draft: 'gray', sent: 'amber', replied: 'green', closed: 'gray' } as const;
@@ -37,6 +38,7 @@ export default function RfqClient({ projectId, projectName, tiers, items, catego
   const [delRfq, setDelRfq] = useState<RfqRow | null>(null);
   const [remindRfq, setRemindRfq] = useState<RfqRow | null>(null);
   const [openedDraft, setOpenedDraft] = useState<OutlookDraft | null>(null);
+  const [newSupplierOpen, setNewSupplierOpen] = useState(false);
   const [mode, setMode] = useState<'category' | 'vendor'>('category');
   const hasVendors = useMemo(() => rfqItems.some((i) => i.vendor_name), [rfqItems]);
 
@@ -113,10 +115,10 @@ export default function RfqClient({ projectId, projectName, tiers, items, catego
               <div className="card">
                 <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
                   <h3 className="text-sm font-semibold">ספקים בקטגוריה</h3>
-                  <Link href={`/suppliers?category=${catId}`} className="text-xs text-brand hover:underline">+ ספק חדש</Link>
+                  <button type="button" className="text-xs text-brand hover:underline" onClick={() => setNewSupplierOpen(true)}>+ ספק חדש</button>
                 </div>
                 {!catSups.length ? (
-                  <p className="p-6 text-center text-sm text-ink/60">אין ספקים בקטגוריה. <Link className="text-brand underline" href={`/suppliers?category=${catId}`}>הוסיפו ספק</Link></p>
+                  <p className="p-6 text-center text-sm text-ink/60">אין ספקים בקטגוריה. <button className="text-brand underline" onClick={() => setNewSupplierOpen(true)}>הוסיפו ספק</button></p>
                 ) : (
                   <ul className="divide-y divide-line">
                     {catSups.map((s) => (
@@ -211,6 +213,15 @@ export default function RfqClient({ projectId, projectName, tiers, items, catego
             })}>שלחתי — סמן כנשלח</button></>}>
           <p className="text-sm">Outlook נפתח וקובץ ה-Excel ירד. אחרי שצירפתם אותו ולחצתם Send, סמנו כאן כדי לעדכן את היסטוריית הבקשות.</p>
         </Modal>
+      )}
+      {newSupplierOpen && category && (
+        <SupplierModal
+          init={null}
+          categories={categories}
+          defaultCategory={category.id}
+          onClose={() => setNewSupplierOpen(false)}
+          onSaved={(id) => setSelSup((current) => new Set(current).add(id))}
+        />
       )}
       <ConfirmDelete open={!!delRfq} onClose={() => setDelRfq(null)} busy={pending} phrase={delRfq?.ref_code ?? ''} title="מחיקת בקשת מחיר"
         description="הבקשה תימחק מההיסטוריה. הצעות מחיר שכבר נקלטו ממנה יישארו."

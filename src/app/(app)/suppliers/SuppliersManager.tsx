@@ -152,7 +152,7 @@ function CategoryModal({ init, groups, onClose, onDelete }: { init: Partial<Cate
   );
 }
 
-function SupplierModal({ init, categories, defaultCategory, onClose }: { init: Supplier | null; categories: Category[]; defaultCategory: string | null; onClose: () => void }) {
+export function SupplierModal({ init, categories, defaultCategory, onClose, onSaved }: { init: Supplier | null; categories: Category[]; defaultCategory: string | null; onClose: () => void; onSaved?: (id: string) => void }) {
   const [name, setName] = useState(init?.name ?? '');
   const [phone, setPhone] = useState(init?.phone ?? '');
   const [notes, setNotes] = useState(init?.notes ?? '');
@@ -169,7 +169,9 @@ function SupplierModal({ init, categories, defaultCategory, onClose }: { init: S
       footer={<>
         <button className="btn-ghost" onClick={onClose}>ביטול</button>
         <button className="btn" disabled={pending || !name.trim()}
-          onClick={() => run(() => saveSupplier({ id: init?.id, name, phone, notes, category_ids: cats, contacts: emails.filter((e) => e.email.trim()).map((e) => ({ email: e.email, name: e.name || null })) }), { ok: 'הספק נשמר', onDone: onClose })}>שמירה</button>
+          onClick={() => run(() => saveSupplier({ id: init?.id, name, phone, notes, category_ids: cats, contacts: emails.filter((e) => e.email.trim()).map((e) => ({ email: e.email, name: e.name || null })) }), {
+            ok: 'הספק נשמר', onDone: (id) => { if (id) onSaved?.(id); onClose(); },
+          })}>שמירה</button>
       </>}>
       <div className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-2">

@@ -28,6 +28,6 @@ export function openOutlookDraft(draft: OutlookDraft) {
   const query = new URLSearchParams({
     subject: draft.subject,
     body: rtlBody(draft.body),
-  });
-  window.location.href = `mailto:${recipients}?${query.toString()}`;
+  }).toString().replace(/\+/g, '%20');
+  window.location.href = `mailto:${recipients}?${query}`;
 }

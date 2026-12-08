@@ -84,6 +84,15 @@ const SYN: Record<SynField, string[][]> = {
       'ספק', 'שם ספק', 'ספק מועדף',
     ],
   ],
+  parent: [
+    [
+      'parent material', 'parent material number', 'higher level material', 'assembly material',
+      'material', 'material number', 'מקט אב', 'חומר אב', 'מספר חומר אב',
+    ],
+  ],
+  parent_desc: [
+    ['parent description', 'parent material description', 'material description', 'תיאור חומר אב', 'תיאור פריט אב'],
+  ],
   line: [
     [], [],
     [
@@ -145,7 +154,15 @@ function assign(headers: string[]): { cols: Cols; count: number } {
     cols[c.f] = c.i + 1;
     used.add(c.i);
   }
-  const count = Object.keys(cols).filter((k) => k !== 'line').length;
+  if (cols.item === undefined && cols.parent !== undefined) {
+    cols.item = cols.parent;
+    delete cols.parent;
+  }
+  if (cols.parent === undefined && cols.parent_desc !== undefined) {
+    if (cols.desc === undefined) cols.desc = cols.parent_desc;
+    delete cols.parent_desc;
+  }
+  const count = Object.keys(cols).filter((k) => !['line', 'parent', 'parent_desc'].includes(k)).length;
   return { cols, count };
 }
 
@@ -228,26 +245,44 @@ function detectHeader(ws: ExcelJS.Worksheet): Detection | null {
 interface Alt { mpn: string; manufacturer: string }
 interface RawRow {
   item: string; rev: string; desc: string; uom: string; mpn: string; mfr: string; vendor: string;
+  parent_item: string; parent_description: string; parent_row_index: number | null;
+  row_type: 'item' | 'alternate' | 'unmapped';
   level: number | null; qty: number | null; idx: number; alts: Alt[];
   ext: number; asm: boolean; disp: number;
 }
 
-function readRows(ws: ExcelJS.Worksheet, headerRow: number, cols: Cols, warnings: string[]): RawRow[] {
+function readRows(ws: ExcelJS.Worksheet, headerRow: number, cols: Cols, warnings: string[]): { rows: RawRow[]; sourceRows: RawRow[] } {
   const itemHeaderNorm = norm(cellText(ws.getRow(headerRow).getCell(cols.item!).value));
   const txt = (row: ExcelJS.Row, f: Field) => (cols[f] ? cellText(row.getCell(cols[f]!).value) : '');
   const rows: RawRow[] = [];
+  const sourceRows: RawRow[] = [];
   let noPn = 0;
 
-  const lastRow = Math.min(ws.rowCount, 20000); // הגנה מקבצים ענקיים
+  const lastRow = ws.rowCount;
   for (let r = headerRow + 1; r <= lastRow; r++) {
     const row = ws.getRow(r);
     const item = txt(row, 'item').replace(/\s+/g, ' ').trim();
 
     if (!item) {
+      let hasData = false;
+      row.eachCell({ includeEmpty: false }, (cell) => { if (cellText(cell.value).trim()) hasData = true; });
+      if (!hasData) continue;
       // שורת חלופה: אין מק"ט אבל יש MPN / יצרן -> מצורפת לפריט שמעליה
       const mpn = txt(row, 'mpn'), mfr = txt(row, 'mfr');
-      if ((mpn || mfr) && rows.length && !txt(row, 'desc') && !txt(row, 'level')) {
-        rows[rows.length - 1].alts.push({ mpn, manufacturer: mfr });
+      const previous = rows[rows.length - 1];
+      const isAlternate = !!((mpn || mfr) && previous && !txt(row, 'desc') && !txt(row, 'level'));
+      const sourceRow: RawRow = {
+        item: '', rev: txt(row, 'rev'), desc: txt(row, 'desc'), uom: txt(row, 'uom'),
+        mpn, mfr, vendor: txt(row, 'vendor'), parent_item: previous?.item ?? txt(row, 'parent'),
+        parent_description: previous?.desc ?? txt(row, 'parent_desc'),
+        parent_row_index: previous?.idx ?? null, row_type: isAlternate ? 'alternate' : 'unmapped',
+        level: cols.level ? parseLevel(unwrap(row.getCell(cols.level).value)) : null,
+        qty: cols.qty ? parseQty(unwrap(row.getCell(cols.qty).value)) : null,
+        idx: r, alts: [], ext: 0, asm: false, disp: 1,
+      };
+      sourceRows.push(sourceRow);
+      if (isAlternate && previous) {
+        previous.alts.push({ mpn, manufacturer: mfr });
       } else if (txt(row, 'desc') || (parseQty(unwrap(cols.qty ? row.getCell(cols.qty).value : null)) ?? 0) > 0) {
         noPn++;
       }
@@ -255,18 +290,22 @@ function readRows(ws: ExcelJS.Worksheet, headerRow: number, cols: Cols, warnings
     }
     if (norm(item) === itemHeaderNorm) continue; // כותרת שחוזרת באמצע הגיליון
 
-    rows.push({
+    const sourceRow: RawRow = {
       item: item.slice(0, 120),
       rev: txt(row, 'rev'), desc: txt(row, 'desc'), uom: txt(row, 'uom'),
       mpn: txt(row, 'mpn'), mfr: txt(row, 'mfr'), vendor: txt(row, 'vendor'),
+      parent_item: txt(row, 'parent'), parent_description: txt(row, 'parent_desc'), parent_row_index: null,
+      row_type: 'item',
       level: cols.level ? parseLevel(unwrap(row.getCell(cols.level).value)) : null,
       qty: cols.qty ? parseQty(unwrap(row.getCell(cols.qty).value)) : null,
       idx: r, alts: [], ext: 0, asm: false, disp: 1,
-    });
+    };
+    rows.push(sourceRow);
+    sourceRows.push(sourceRow);
     if (rows.length > 5000) throw new UserError('הקובץ גדול מדי (מעל 5,000 שורות בגיליון)');
   }
-  if (noPn) warnings.push(`${noPn} שורות ללא מק"ט דולגו`);
-  return rows;
+  if (noPn) warnings.push(`${noPn} שורות ללא מק"ט נשמרו בעץ המקור ולא נכללו בפריטי התמחור`);
+  return { rows, sourceRows };
 }
 
 /** כמות מצטברת לפי עץ ה-BOM + זיהוי הרכבות. עובד עם כל מספור רמות (גם אם מתחיל ב-0 או מדלג) */
@@ -278,12 +317,16 @@ function explode(rows: RawRow[]) {
     prev = r.level;
   }
   const minL = Math.min(...rows.map((r) => r.level!));
-  const stack: { level: number; ext: number }[] = [];
+  const stack: { level: number; ext: number; item: string; idx: number; desc: string }[] = [];
   rows.forEach((r, i) => {
     while (stack.length && stack[stack.length - 1].level >= r.level!) stack.pop();
-    const parentExt = stack.length ? stack[stack.length - 1].ext : 1;
+    const parent = stack[stack.length - 1];
+    const parentExt = parent?.ext ?? 1;
+    r.parent_row_index = parent?.idx ?? null;
+    r.parent_item = parent?.item ?? r.parent_item;
+    r.parent_description = parent?.desc ?? r.parent_description;
     r.ext = Math.round((r.qty ?? 1) * parentExt * 1e6) / 1e6;
-    stack.push({ level: r.level!, ext: r.ext });
+    stack.push({ level: r.level!, ext: r.ext, item: r.item, idx: r.idx, desc: r.desc });
     r.asm = i + 1 < rows.length && rows[i + 1].level! > r.level!;
     r.disp = r.level! - minL + 1;
   });
@@ -306,9 +349,30 @@ export interface ParsedItem {
   row_index: number;
 }
 
+export interface ParsedOccurrence {
+  item: string | null;
+  row_type: RawRow['row_type'];
+  revision: string | null;
+  description: string | null;
+  uom: string | null;
+  mpn: string | null;
+  manufacturer: string | null;
+  vendor: string | null;
+  parent_item: string | null;
+  parent_description: string | null;
+  row_index: number;
+  parent_row_index: number | null;
+  level: number | null;
+  quantity: number | null;
+  total_qty: number | null;
+  is_assembly: boolean;
+}
+
 export interface ParseResult {
   items: ParsedItem[];
   rows: number;
+  sourceRows: number;
+  occurrences: ParsedOccurrence[];
   sheet: string;
   skippedSheets: string[];
   detected: { field: Field; header: string; column: number }[];
@@ -320,20 +384,31 @@ export class NeedsMapping extends Error {
 }
 
 interface SheetParse {
-  name: string; rows: RawRow[]; cols: Cols; headerRow: number; headers: string[]; warnings: string[];
+  name: string; rows: RawRow[]; sourceRows: RawRow[]; cols: Cols; headerRow: number; headers: string[]; warnings: string[];
 }
 
 function parseSheet(ws: ExcelJS.Worksheet, headerRow: number, cols: Cols, headers: string[]): SheetParse {
   const warnings: string[] = [];
-  const rows = readRows(ws, headerRow, cols, warnings);
+  const { rows, sourceRows } = readRows(ws, headerRow, cols, warnings);
   if (rows.length) {
     explode(rows);
+    for (const source of sourceRows) {
+      if (source.item) continue;
+      const parent = [...rows].reverse().find((row) => row.idx < source.idx);
+      if (parent) {
+        source.parent_row_index = parent.idx;
+        source.parent_item = parent.item;
+        source.parent_description = parent.desc;
+        source.level = parent.level;
+        source.disp = parent.disp + 1;
+      }
+    }
     if (!cols.qty) warnings.push('לא זוהתה עמודת כמות, נקבעה כמות 1 לכל פריט');
     if (!cols.level) warnings.push('לא זוהתה עמודת רמה, הכמויות לא נצברות לפי עץ ההרכבות');
     const looksLikeLines = rows.length > 3 && rows.every((r) => /^\d{1,5}$/.test(r.item));
     if (looksLikeLines) warnings.push('עמודת המק"ט מכילה מספרים קצרים בלבד (נראה כמו מספר שורה). אם זה לא נכון, בחרו את העמודה הנכונה ידנית');
   }
-  return { name: ws.name, rows, cols, headerRow, headers, warnings };
+  return { name: ws.name, rows, sourceRows, cols, headerRow, headers, warnings };
 }
 
 function previewOf(ws: ExcelJS.Worksheet): string[][] {
@@ -412,6 +487,31 @@ export async function parseBom(
   const total = parsed.reduce((n, p) => n + p.rows.length, 0);
   if (!total) throw new UserError('לא נמצאו שורות פריטים בקובץ');
 
+  const sheetOffsets: number[] = [];
+  let nextRowIndex = 0;
+  for (const sheet of parsed) {
+    sheetOffsets.push(nextRowIndex);
+    nextRowIndex += sheet.sourceRows.reduce((last, row) => Math.max(last, row.idx), 0) + 1;
+  }
+  const occurrences: ParsedOccurrence[] = parsed.flatMap((p, si) => p.sourceRows.map((r) => ({
+    item: r.item || null,
+    row_type: r.row_type,
+    revision: r.rev || null,
+    description: r.desc || null,
+    uom: r.uom || null,
+    mpn: r.mpn || null,
+    manufacturer: r.mfr || null,
+    vendor: r.vendor || null,
+    parent_item: r.parent_item || null,
+    parent_description: r.parent_description || null,
+    row_index: sheetOffsets[si] + r.idx,
+    parent_row_index: r.parent_row_index == null ? null : sheetOffsets[si] + r.parent_row_index,
+    level: r.disp,
+    quantity: r.qty,
+    total_qty: r.item ? r.ext : null,
+    is_assembly: r.item ? r.asm : false,
+  })));
+
   // איחוד לפי מק"ט
   const map = new Map<string, ParsedItem>();
   parsed.forEach((p, si) => {
@@ -435,7 +535,7 @@ export async function parseBom(
         map.set(key, {
           item: r.item, revision: r.rev || null, description: r.desc || null, uom: r.uom || null,
           mpn: r.mpn || null, manufacturer: r.mfr || null, vendor: r.vendor || null, alternates: alts,
-          level: r.disp, total_qty: r.ext, occurrences: 1, is_assembly: r.asm, row_index: si * 10000 + r.idx,
+          level: r.disp, total_qty: r.ext, occurrences: 1, is_assembly: r.asm, row_index: sheetOffsets[si] + r.idx,
         });
       }
     }
@@ -450,6 +550,8 @@ export async function parseBom(
   return {
     items: [...map.values()],
     rows: total,
+    sourceRows: occurrences.length,
+    occurrences,
     sheet: parsed.length > 1 ? `${parsed.length} גיליונות` : main.name,
     skippedSheets: sheets.map((s) => s.name).filter((n) => !used.has(n)),
     detected,

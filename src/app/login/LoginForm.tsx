@@ -2,6 +2,8 @@
 
 import { useActionState } from 'react';
 import { LoaderCircle } from 'lucide-react';
+import Image from 'next/image';
+import logo from './ams-logo.jpg';
 import { signIn } from './actions';
 
 export default function LoginForm({ expired }: { expired?: boolean }) {
@@ -10,7 +12,7 @@ export default function LoginForm({ expired }: { expired?: boolean }) {
     <main className="login-fade grid min-h-screen lg:grid-cols-2">
       <section className="hidden flex-col justify-between bg-navy p-12 text-white lg:flex">
         <div className="flex items-center gap-2">
-          <img src="/ams-logo.jpg" alt="AMS" width="40" height="40" className="rounded-lg object-contain" />
+          <Image src={logo} alt="AMS" width={40} height={40} className="rounded-lg bg-white p-0.5 object-contain" priority />
           <span className="text-lg font-bold">AMS RFQ</span>
         </div>
         <div>
@@ -22,7 +24,7 @@ export default function LoginForm({ expired }: { expired?: boolean }) {
       <section className="flex items-center justify-center px-4">
         <form action={action} className="w-full max-w-sm space-y-4">
           <div className="flex items-center gap-3 lg:hidden">
-            <img src="/ams-logo.jpg" alt="AMS" width="48" height="48" className="rounded-xl object-contain" />
+            <Image src={logo} alt="AMS" width={48} height={48} className="rounded-xl bg-white p-0.5 object-contain" priority />
             <span className="text-lg font-bold">AMS RFQ</span>
           </div>
           <h1 className="text-2xl font-bold">כניסה למערכת</h1>

@@ -79,7 +79,6 @@ export async function createProject(input: z.infer<typeof info>) {
     revalidatePath('/customers');
     return inserted.data.id as string;
   });
-  if (res.ok && res.data) redirect(`/projects/${res.data}`);
   return res;
 }
 

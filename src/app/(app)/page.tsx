@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Plus } from 'lucide-react';
 import { Badge, Empty, PageHeader, Stat } from '@/components/ui';
 import { createClient } from '@/lib/supabase/server';
 import { dateHe } from '@/lib/format';
@@ -26,7 +26,12 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       {(params.welcome === '1' || (Array.isArray(params.welcome) && params.welcome.includes('1'))) && (
         <WelcomeBanner name={settings?.display_name?.trim() || user?.email?.split('@')[0] || 'משתמש'} />
       )}
-      <PageHeader title="לוח בקרה" subtitle="מבט מהיר על מה שממתין לטיפול" actions={<Link href="/projects" className="btn">לכל הפרויקטים</Link>} />
+      <PageHeader title="לוח בקרה" subtitle="מבט מהיר על מה שממתין לטיפול" actions={
+        <div className="flex flex-wrap gap-2">
+          <Link href="/projects?new=1" className="btn"><Plus size={16} /> פרויקט חדש</Link>
+          <Link href="/projects" className="btn-ghost">לכל הפרויקטים</Link>
+        </div>
+      } />
       <div className="grid gap-4 sm:grid-cols-3">
         <Stat label="פרויקטים פעילים" value={active.length} hint={`${projects?.length ?? 0} בסך הכל`} />
         <Stat label="בקשות מחיר שממתינות לתשובה" value={openRfqs ?? 0} />

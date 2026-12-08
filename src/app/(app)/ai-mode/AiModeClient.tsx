@@ -286,6 +286,19 @@ export default function AiModeClient() {
                 {isHebrew ? 'בודק את הנתונים ומנסח תשובה…' : 'Reviewing your data and preparing an answer…'}
               </div>
             )}
+            {hasReadyReport && !pending && (
+              <div className="bomy-screen-only rounded-2xl border border-line bg-white p-4 shadow-sm">
+                <p className="mb-3 text-sm font-semibold">{isHebrew ? 'אפשר להמשיך ולשאול' : 'Keep exploring'}</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {SUGGESTIONS[language].map((suggestion) => (
+                    <button key={suggestion} type="button" disabled={pending} onClick={() => void sendPrompt(suggestion)}
+                      className="rounded-lg border border-line px-3 py-2 text-start text-sm transition hover:border-brand/40 hover:bg-brand-soft disabled:opacity-50">
+                      {suggestion}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </main>
