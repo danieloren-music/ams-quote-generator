@@ -29,7 +29,7 @@ export default async function RfqPage({ params }: { params: Promise<{ id: string
     return { ...x, supplier_name: x.suppliers?.name ?? '—', item_count: x.rfq_items?.[0]?.count ?? 0 };
   });
   return (
-    <RfqClient projectId={id} tiers={project?.tiers ?? []} items={items} categories={(cats ?? []) as Category[]} suppliers={suppliers}
+    <RfqClient projectId={id} projectName={project?.name ?? ''} tiers={project?.tiers ?? []} items={items} categories={(cats ?? []) as Category[]} suppliers={suppliers}
       rfqs={rows} priced={(sel ?? []).map((s) => s.bom_item_id)} mail={emailStatus()}
       templates={{ he: { subject: settings?.email_subject_he ?? '', body: settings?.email_body_he ?? '' }, en: { subject: settings?.email_subject_en ?? '', body: settings?.email_body_en ?? '' } }} />
   );

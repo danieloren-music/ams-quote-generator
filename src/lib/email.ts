@@ -34,6 +34,7 @@ export function emailStatus() {
   else if (!c.fromValid) problem = 'הערך של RESEND_FROM אינו תקין. הפורמט: AMS RFQ <onboarding@resend.dev>';
   else if (c.sandbox && !c.testTo) problem = 'חסר RESEND_TEST_TO: הכתובת איתה נרשמתם ל-Resend (במצב בדיקה Resend שולח רק אליה)';
   else if (!c.replyConfigured) problem = 'הערך של RESEND_REPLY_TO אינו כתובת מייל תקינה';
+  else if (!c.sandbox && !c.replyTo) problem = 'חסר RESEND_REPLY_TO: הגדירו תיבת מייל פעילה לקבלת תשובות מהספקים';
   return { ready: !problem, problem, sandbox: c.sandbox, from: c.from, replyTo: c.replyTo ?? null, testTo: c.testTo || null };
 }
 export const resendConfigured = () => emailStatus().ready;

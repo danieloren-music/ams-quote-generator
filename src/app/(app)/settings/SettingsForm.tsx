@@ -67,7 +67,7 @@ export default function SettingsForm({ init, email, mail, geminiOk }: { init: S;
         <h2 className="font-semibold">סטטוס חיבורים</h2>
         <Status ok={geminiOk} label="Gemini (AI)" hint={geminiOk ? 'מחובר' : 'חסר GEMINI_API_KEY במשתני הסביבה'} />
         <Status ok={mail.ready} label="שליחת מייל (Resend)"
-          hint={mail.ready ? (mail.sandbox ? `מצב בדיקה (POC): כל המיילים מופנים אל ${mail.testTo}` : 'שליחה ישירה מהמערכת פעילה') : `${mail.problem}. עד שיוגדר, המערכת מכינה מייל מוכן וקובץ להורדה`} />
+          hint={mail.ready ? (mail.sandbox ? `מצב בדיקה (POC): כל המיילים מופנים אל ${mail.testTo}` : 'שליחה ישירה מתוך המערכת פעילה') : `${mail.problem}. השליחה מתוך המערכת מושבתת עד להגדרה; לא ייפתח לקוח מייל חיצוני`} />
         {mail.ready && (
           <div className="space-y-2 rounded-lg bg-paper p-3 text-xs text-ink/70">
             <p dir="ltr">From: {mail.from}</p>

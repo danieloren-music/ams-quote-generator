@@ -1,7 +1,7 @@
 'use server';
 
 import { z } from 'zod';
-import { action, must, UserError } from '@/lib/action';
+import { action, must, UserError, type Ctx } from '@/lib/action';
 import { buildRfqXlsx } from '@/lib/excel';
 import { cleanHeader, emailStatus, fillTemplate, newRefCode, sendWithResend } from '@/lib/email';
 
@@ -52,6 +52,7 @@ export async function createRfqs(projectId: string, input: z.infer<typeof create
     if (!byId.size) throw new UserError('לא נמצאו פריטים שדורשים הצעת מחיר');
 
     const status = emailStatus();
+    if (!status.ready) throw new UserError(`שליחה מתוך המערכת אינה מוגדרת: ${status.problem}`);
     const results: RfqResult[] = [];
 
     for (const a of v.assignments) {
@@ -86,24 +87,92 @@ export async function createRfqs(projectId: string, input: z.infer<typeof create
       }
 
       let sent = false; let error: string | undefined;
-      if (status.ready) {
-        try {
-          const file = await buildRfqXlsx({ ref, project: project.name, supplier: s.name, category: category?.name ?? '', tiers: project.tiers, items: its });
-          await sendWithResend({ to, subject, text: body, attachment: { filename: `${ref}.xlsx`, content: file } });
-          must(await supabase.from('rfqs').update({ status: 'sent', sent_via: 'resend', sent_at: new Date().toISOString() }).eq('id', rfq.id));
-          sent = true;
-        } catch (e) { error = e instanceof UserError ? e.message : 'השליחה נכשלה'; }
-      }
+      try {
+        const file = await buildRfqXlsx({ ref, project: project.name, supplier: s.name, category: category?.name ?? '', tiers: project.tiers, items: its });
+        await sendWithResend({ to, subject, text: body, attachment: { filename: `${ref}.xlsx`, content: file } });
+        must(await supabase.from('rfqs').update({ status: 'sent', sent_via: 'resend', sent_at: new Date().toISOString() }).eq('id', rfq.id));
+        sent = true;
+      } catch (e) { error = e instanceof UserError ? e.message : 'השליחה נכשלה'; }
       results.push({ rfq_id: rfq.id, supplier: s.name, to, subject, body, sent, redirected: sent && status.sandbox, error });
     }
     return results;
   });
 }
 
-export async function markRfqSent(projectId: string, rfqId: string) {
-  return action(async ({ supabase }) => {
+type SendSavedRfqMode = 'draft' | 'reminder';
+
+async function sendSavedRfq({ supabase }: Ctx, projectId: string, rfqId: string, mode: SendSavedRfqMode) {
+  const status = emailStatus();
+  if (!status.ready) throw new UserError(`שליחה מתוך המערכת אינה מוגדרת: ${status.problem}`);
+
+  const rfq = must(await supabase.from('rfqs')
+    .select('supplier_id,category_id,ref_code,subject,body,to_emails,status')
+    .eq('id', rfqId).eq('project_id', projectId).single()) as {
+      supplier_id: string | null; category_id: string | null; ref_code: string;
+      subject: string; body: string; to_emails: string[]; status: string;
+    };
+  if (mode === 'draft' && rfq.status !== 'draft') throw new UserError('רק בקשת מחיר בטיוטה ניתנת לשליחה');
+  if (mode === 'reminder' && rfq.status !== 'sent') throw new UserError('אפשר לשלוח תזכורת רק לבקשה שכבר נשלחה');
+  if (!rfq.supplier_id) throw new UserError('לבקשת המחיר לא משויך ספק');
+
+  const [project, supplier, contacts, links] = await Promise.all([
+    supabase.from('projects').select('name,tiers').eq('id', projectId).single(),
+    supabase.from('suppliers').select('name').eq('id', rfq.supplier_id).single(),
+    supabase.from('supplier_contacts').select('email').eq('supplier_id', rfq.supplier_id),
+    supabase.from('rfq_items').select('bom_item_id').eq('rfq_id', rfqId).eq('project_id', projectId),
+  ]);
+  const p = must(project) as { name: string; tiers: number[] };
+  const s = must(supplier) as { name: string };
+  const allowed = new Set((must(contacts) as { email: string }[]).map((c) => c.email.toLowerCase()));
+  const to = rfq.to_emails ?? [];
+  if (!to.length || to.some((email) => !allowed.has(email.toLowerCase()))) {
+    throw new UserError('כתובות הנמען נשמרו בעבר אך אינן משויכות עוד לספק. עדכנו את אנשי הקשר וצרו בקשה חדשה');
+  }
+  const itemIds = (must(links) as { bom_item_id: string }[]).map((r) => r.bom_item_id);
+  if (!itemIds.length) throw new UserError('לבקשת המחיר אין פריטים מצורפים');
+
+  const items: ItemRow[] = [];
+  for (let i = 0; i < itemIds.length; i += 100) {
+    const chunk = itemIds.slice(i, i + 100);
+    items.push(...(must(await supabase.from('bom_items')
+      .select('id,item,revision,description,mpn,manufacturer,total_qty')
+      .eq('project_id', projectId).in('id', chunk)) as unknown as ItemRow[]));
+  }
+  const itemById = new Map(items.map((item) => [item.id, item]));
+  if (itemIds.some((itemId) => !itemById.has(itemId))) {
+    throw new UserError('חלק מפריטי בקשת המחיר אינם קיימים עוד בפרויקט');
+  }
+  const orderedItems = itemIds.map((itemId) => itemById.get(itemId)!);
+  const category = rfq.category_id
+    ? must(await supabase.from('categories').select('name').eq('id', rfq.category_id).single()) as { name: string }
+    : null;
+  const attachment = await buildRfqXlsx({
+    ref: rfq.ref_code, project: p.name, supplier: s.name, category: category?.name ?? '', tiers: p.tiers, items: orderedItems,
+  });
+  const subject = mode === 'reminder' ? `תזכורת: ${rfq.subject}` : rfq.subject;
+  const text = mode === 'reminder'
+    ? `שלום ${s.name},\n\nזו תזכורת לגבי בקשת הצעת המחיר ${rfq.ref_code}.\nנשמח לקבל עדכון או הצעת מחיר כשיתאפשר.\n\nהפריטים והכמויות מצורפים בקובץ.\n\n${rfq.body}`
+    : rfq.body;
+
+  await sendWithResend({ to, subject, text, attachment: { filename: `${rfq.ref_code}.xlsx`, content: attachment } });
+  if (mode === 'draft') {
+    must(await supabase.from('rfqs').update({ status: 'sent', sent_via: 'resend', sent_at: new Date().toISOString() })
+      .eq('id', rfqId).eq('project_id', projectId).eq('status', 'draft'));
+  }
+  return status.sandbox;
+}
+
+export async function sendDraftRfq(projectId: string, rfqId: string) {
+  return action(async (ctx) => {
     id.parse(projectId); id.parse(rfqId);
-    must(await supabase.from('rfqs').update({ status: 'sent', sent_via: 'manual', sent_at: new Date().toISOString() }).eq('id', rfqId).eq('project_id', projectId).eq('status', 'draft'));
+    return sendSavedRfq(ctx, projectId, rfqId, 'draft');
+  });
+}
+
+export async function sendRfqReminder(projectId: string, rfqId: string) {
+  return action(async (ctx) => {
+    id.parse(projectId); id.parse(rfqId);
+    return sendSavedRfq(ctx, projectId, rfqId, 'reminder');
   });
 }
 

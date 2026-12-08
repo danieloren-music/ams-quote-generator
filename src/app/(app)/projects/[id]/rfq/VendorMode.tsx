@@ -26,8 +26,8 @@ const CONF: Record<string, { t: string; tone: 'green' | 'amber' | 'red' }> = {
 };
 
 /** שליחה לפי שמות הספקים שמופיעים בקובץ ה-BOM, כולל השלמת פרטי קשר אוטומטית (Gemini + חיפוש Google) */
-export default function VendorMode({ projectId, tiers, items, suppliers, priced, mail, templates, onResults }: {
-  projectId: string; tiers: number[]; items: BomItem[]; categories: Category[]; suppliers: Supplier[]; priced: Set<string>;
+export default function VendorMode({ projectId, projectName, tiers, items, suppliers, priced, mail, templates, onResults }: {
+  projectId: string; projectName: string; tiers: number[]; items: BomItem[]; categories: Category[]; suppliers: Supplier[]; priced: Set<string>;
   mail: MailInfo; templates: { he: Tpl; en: Tpl }; onResults: (r: RfqResult[]) => void;
 }) {
   const groups = useMemo(() => groupByVendor(items), [items]);
@@ -92,8 +92,8 @@ export default function VendorMode({ projectId, tiers, items, suppliers, priced,
         <button className="btn" disabled={!!progress || !missing.length} onClick={() => lookup(missing.slice(0, 40).map((r) => r.name))}>
           <Sparkles size={16} /> {progress ? `מחפש… ${progress.done}/${progress.total}` : `חיפוש פרטי קשר למי שחסר (${missing.length})`}
         </button>
-        <button className="btn" disabled={!chosen.length} onClick={() => setCompose(true)}>
-          <Send size={16} /> {mail.ready ? 'שליחה' : 'הכנת מיילים'} ({chosen.length} ספקים · {chosen.reduce((n, r) => n + r.toSend.length, 0)} פריטים)
+        <button className="btn" disabled={!mail.ready || !chosen.length} onClick={() => setCompose(true)}>
+          <Send size={16} /> {mail.ready ? (mail.sandbox ? 'שליחת בדיקה' : 'שליחה מתוך המערכת') : 'שליחה לא מוגדרת'} ({chosen.length} ספקים · {chosen.reduce((n, r) => n + r.toSend.length, 0)} פריטים)
         </button>
       </div>
 
@@ -124,7 +124,7 @@ export default function VendorMode({ projectId, tiers, items, suppliers, priced,
 
       {review && <ReviewModal projectId={projectId} rows={review} setRows={setReview} onClose={() => setReview(null)} />}
       {compose && (
-        <ComposeModal projectId={projectId} tiers={tiers} category={null} mail={mail} templates={templates}
+        <ComposeModal projectId={projectId} projectName={projectName} tiers={tiers} category={null} mail={mail} templates={templates}
           suppliers={chosen.map((r) => r.supplier!)} assignments={chosen.map((r) => ({ supplier_id: r.supplier!.id, item_ids: r.toSend }))}
           onClose={() => setCompose(false)} onResults={(res) => { setCompose(false); setSel(new Set()); onResults(res); }} />
       )}
