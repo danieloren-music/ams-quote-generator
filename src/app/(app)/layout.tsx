@@ -12,9 +12,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     supabase.from('categories').select('*', { count: 'exact', head: true }),
     supabase.from('user_settings').select('display_name').maybeSingle(),
   ]);
-  if (categories.error || settings.error) {
-    const error = categories.error ?? settings.error;
-    console.error('load user defaults', error.code, error.message);
+  const queryError = categories.error || settings.error;
+  if (queryError) {
+    console.error('load user defaults', queryError.code, queryError.message);
     throw new Error('Could not load user settings and categories.');
   }
   // יוצר הגדרות וקטגוריות ברירת מחדל בכניסה הראשונה (פעולה אידמפוטנטית)
